@@ -1,0 +1,13 @@
+no=c4
+Model name:          Intel(R) Xeon(R) CPU E5-2650 v3 @ 2.30GHz
+governor=n/d driver=n/d
+max_khz=n/d scaling_max=n/d
+no_turbo=n/d boost=n/d
+load_antes=0.00 0.00 0.16
+processos de outros usuarios com CPU > 20%:
+P=1 clock das 1 CPUs mais rapidas: media 2936 min 2936 max 2936 MHz
+P=1 clock das 1 CPUs mais rapidas: media 2866 min 2866 max 2866 MHz
+[nbody_mpi] tempo=75.221300 s  3761.065 ms/step
+P=20 clock das 20 CPUs mais rapidas: media 2597 min 2597 max 2597 MHz
+P=20 clock das 20 CPUs mais rapidas: media 2597 min 2597 max 2597 MHz
+[nbody_mpi] tempo=4.359591 s  217.980 ms/step

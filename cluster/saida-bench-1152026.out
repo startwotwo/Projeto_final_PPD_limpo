@@ -1,0 +1,41 @@
+job=1152026  maquinas=c[5,14]  slots=20
+Tue Nov 10 12:28:23 -03 2026
+
+=== processos por maquina (mpirun -n 20) ===
+     10 c14
+     10 c5
+
+case,N,steps,procs,elapsed_s,ms_per_step,status
+--- bench_N500.in  P=1 ---
+bench_N500.in,500,20,1,0.047018,2.351,0
+--- bench_N500.in  P=8 ---
+bench_N500.in,500,20,8,0.014888,0.744,0
+--- bench_N500.in  P=20 ---
+bench_N500.in,500,20,20,0.008780,0.439,0
+--- bench_N1000.in  P=1 ---
+bench_N1000.in,1000,20,1,0.187847,9.392,0
+--- bench_N1000.in  P=8 ---
+bench_N1000.in,1000,20,8,0.030005,1.500,0
+--- bench_N1000.in  P=20 ---
+bench_N1000.in,1000,20,20,0.025915,1.296,0
+--- bench_N2000.in  P=1 ---
+bench_N2000.in,2000,20,1,0.751728,37.586,0
+--- bench_N2000.in  P=8 ---
+bench_N2000.in,2000,20,8,0.111230,5.562,0
+--- bench_N2000.in  P=20 ---
+bench_N2000.in,2000,20,20,0.079830,3.992,0
+--- bench_N5000.in  P=1 ---
+bench_N5000.in,5000,20,1,4.703714,235.186,0
+--- bench_N5000.in  P=8 ---
+bench_N5000.in,5000,20,8,0.681276,34.064,0
+--- bench_N5000.in  P=20 ---
+bench_N5000.in,5000,20,20,0.309512,15.476,0
+--- bench_long.in  P=1 ---
+bench_long.in,1100,300,1,3.414381,11.381,0
+--- bench_long.in  P=8 ---
+bench_long.in,1100,300,8,0.533984,1.780,0
+--- bench_long.in  P=20 ---
+bench_long.in,1100,300,20,0.340977,1.137,0
+
+=== FIM ===
+Tue Nov 10 12:29:21 -03 2026

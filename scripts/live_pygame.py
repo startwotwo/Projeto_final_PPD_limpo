@@ -40,12 +40,13 @@ args = parser.parse_args()
 # speed agora é só reprodução (dt fixo para não perder precisão) — loop faz int(speed) passos por frame
 # solar: eps grande destrói luas; dt grande perde órbitas
 if args.preset in ("solar", "solar_real", "solar_completo"):
-    if args.eps >= 1e-3:
-        print(f"[aviso] preset {args.preset} requer eps <=1e-04 para estabilidade lunar; forçando eps=1e-05 (era {args.eps})")
-        args.eps = 1e-5
-    if args.dt >= 1e-4:
-        print(f"[aviso] preset {args.preset} requer dt <=5e-05 para resolver órbitas lunares; forçando dt=2e-05 (era {args.dt})")
-        args.dt = 2e-05
+    # eps=1e-7 (~150 km) e dt=1e-5 (~26 min): mesma config do live_vispy.py (ver comentário lá)
+    if args.eps > 1e-6:
+        print(f"[aviso] preset {args.preset}: forçando eps=1e-07 (~150 km; era {args.eps}) para não amolecer as órbitas das luas")
+        args.eps = 1e-7
+    if args.dt > 1e-5:
+        print(f"[aviso] preset {args.preset}: forçando dt=1e-05 (~26 min; era {args.dt}) para resolver as órbitas das luas")
+        args.dt = 1e-5
 
 # IC
 names = None  # só solar_completo retorna nomes reais (JPL)

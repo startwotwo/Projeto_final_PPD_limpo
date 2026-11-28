@@ -1,0 +1,7 @@
+job=1151977 maquinas=c18 processos=1
+Mon Nov  9 13:38:09 -03 2026
+[nbody_mpi] N=5000 steps=200 procs=1
+[nbody_mpi] E0_tot=-2.148874537854e-01  E1_tot=-2.148876126888e-01  drift=7.395e-07
+[nbody_mpi] tempo=30.751124 s  153.756 ms/step
+[nbody_mpi] arquivos: estado_final_p1.txt  energia_p1.txt
+Mon Nov  9 13:38:42 -03 2026

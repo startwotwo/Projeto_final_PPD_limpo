@@ -24,8 +24,8 @@ EPOCH1 = "2026-09-28"
 CACHE0 = "data/horizons_cache.json"
 CACHE1 = "data/horizons_cache_20260928.json"
 G = 1.0
-EPS = 1e-5
-DT = 2e-05
+EPS = 1e-7   # ~150 km de softening (1 unidade = 10 UA)
+DT = 1e-05   # ~26 min
 KM_PER_UNIT = 10 * 149597870.7  # 1 unidade sim = 10 AU em km
 
 
@@ -69,7 +69,7 @@ def main():
     ap.add_argument("--steps", type=int, default=0, help="0 = calcula p/ cair exato no alvo")
     ap.add_argument("--backend", default="numba")
     ap.add_argument("--eps", type=float, default=EPS)
-    ap.add_argument("--dt", type=float, default=0.0, help="0 = 2e-05 ajustado p/ cair exato")
+    ap.add_argument("--dt", type=float, default=0.0, help="0 = 1e-05 ajustado p/ cair exato")
     ap.add_argument("--until", default=EPOCH1, help="data alvo (padrão 2026-09-28)")
     ap.add_argument("--cache1", default=CACHE1, help="cache da verdade no alvo")
     args = ap.parse_args()

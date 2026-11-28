@@ -201,28 +201,11 @@ def _get_backends(backend: str):
             except ImportError:
                 import nbody_numba as nb
             return nb.compute_forces_numba, nb.total_energy_numba, "numba"
-    elif backend in ("mpi", "mpi4py"):
-        try:
-            from src.nbody_mpi import compute_forces_mpi
-        except ImportError:
-            from nbody_mpi import compute_forces_mpi
-        try:
-            import src.nbody_numba as nb
-        except ImportError:
-            import nbody_numba as nb
-        return compute_forces_mpi, nb.total_energy_numba, "mpi"
-    elif backend in ("mp", "multiprocessing", "mpi_mp"):
-        try:
-            from src.nbody_mpi import compute_forces_mp
-        except ImportError:
-            from nbody_mpi import compute_forces_mp
-        try:
-            import src.nbody_numba as nb
-        except ImportError:
-            import nbody_numba as nb
-        def cf_mp(pos, masses, G=1.0, eps=0.02):
-            return compute_forces_mp(pos, masses, G, eps)
-        return cf_mp, nb.total_energy_numba, "mp"
+    elif backend in ("mpi", "mpi4py", "mp", "multiprocessing", "mpi_mp"):
+        # O MPI real do projeto e o C/MPI do cluster OpenHPC (cluster/nbody_mpi.c);
+        # o MPI entre maquinas do laboratorio e o src/nbody_mpi_manual.py.
+        raise ValueError("backend MPI removido do runner local: use cluster/nbody_mpi.c "
+                         "(OpenHPC) ou src/nbody_mpi_manual.py (sockets)")
     elif backend == "seq":
         try:
             from src.nbody_sequential import compute_forces, total_energy
@@ -252,7 +235,7 @@ def _get_backends(backend: str):
             return nb.compute_forces_numba(pos, masses, G, eps)
         return cf_rebound, nb.total_energy_numba, "rebound"
     else:
-        raise ValueError(f"backend desconhecido: {backend}  use seq|numba|gpu|bh|mpi|mp|torch|rebound")
+        raise ValueError(f"backend desconhecido: {backend}  use seq|numba|gpu|bh|torch|rebound")
 
 def run_fast(
     pos0: Vec3,

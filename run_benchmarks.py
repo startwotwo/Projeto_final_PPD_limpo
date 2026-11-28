@@ -14,7 +14,7 @@ scripts/probe_limits.py; tetos escolhidos para nenhum teste passar de ~4 min):
   bh_morton:    500k  (~0.65 s/step)
   bh_gpu:       5M    (~4.8 s/step; 10M = 23.5 s/step; 20M estoura VRAM+RAM)
   bh_gpu_full:  10M   (~0.68 s/step; 20M so com swap PCIe -> ponto avulso)
-  mpi_manual:   20k   (rede; 50k falha se o worker remoto estiver fora)
+  mpi_manual:   50k   (rede; exige o worker remoto ligado; mpi_manual_equal ate 20k)
 
 Metodologia de tempo (rigor): leapfrog manual cronometrado, com UMA chamada de
 warmup (compilacao Numba/CUDA) FORA do cronometro e SEM computo de energia no
@@ -53,7 +53,8 @@ N_PER_BACKEND = {
     "bh_morton":   [500, 1000, 5000, 10000, 20000, 50000, 100000, 200000, 500000],
     "bh_gpu":      [500, 1000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000, 5000000],
     "bh_gpu_full": [500, 1000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000, 5000000, 10000000],
-    "mpi_manual":  [500, 1000, 5000, 10000, 20000, 50000],
+    "mpi_manual":  [500, 1000, 5000, 10000, 20000, 50000],        # divisao por threads (28:8)
+    "mpi_manual_equal": [500, 1000, 5000, 10000, 20000],          # divisao igualitaria (N/2 : N/2)
 }
 
 BACKENDS = list(N_PER_BACKEND.keys())
@@ -71,6 +72,7 @@ BACKEND_COLORS = {
     "bh_gpu":      "#17becf",
     "bh_gpu_full": "#e377c2",
     "mpi_manual":  "#8c564b",
+    "mpi_manual_equal": "#c49c94",
 }
 
 MPI_MANUAL_HOSTS_FILE = Path(__file__).parent / "hosts_manual.json"
@@ -114,7 +116,7 @@ def get_steps(backend, N):
         if N >= 1000000:
             return 5
         return 100
-    if backend == "mpi_manual":
+    if backend in ("mpi_manual", "mpi_manual_equal"):
         return 20
     return 100
 
@@ -193,7 +195,8 @@ def run_benchmark(backend, N, steps):
         return None
 
     # mpi_manual usa cluster (hosts_manual.json), nao o runner local
-    if backend == "mpi_manual":
+    if backend in ("mpi_manual", "mpi_manual_equal"):
+        split = "equal" if backend == "mpi_manual_equal" else "threads"
         try:
             import src.nbody_mpi_manual as mpi_man
         except ImportError:
@@ -206,20 +209,21 @@ def run_benchmark(backend, N, steps):
                     "energy_history": None, "success": False,
                     "error": f"hosts_manual.json nao encontrado: {e}"}
         try:
-            mpi_man.compute_forces_mpi_manual(pos, masses, G=1.0, eps=EPS, hosts=hosts)  # warmup
+            mpi_man.compute_forces_mpi_manual(pos, masses, G=1.0, eps=EPS, hosts=hosts, split=split)  # warmup
             pos_c = pos.copy(); vel_c = vel.copy()
-            accel = mpi_man.compute_forces_mpi_manual(pos_c, masses, G=1.0, eps=EPS, hosts=hosts)
+            accel = mpi_man.compute_forces_mpi_manual(pos_c, masses, G=1.0, eps=EPS, hosts=hosts, split=split)
             t_start = time.perf_counter()
             for _ in range(steps):
                 vel_half = vel_c + accel * (DT * 0.5)
                 pos_c = pos_c + vel_half * DT
-                accel = mpi_man.compute_forces_mpi_manual(pos_c, masses, G=1.0, eps=EPS, hosts=hosts)
+                accel = mpi_man.compute_forces_mpi_manual(pos_c, masses, G=1.0, eps=EPS, hosts=hosts, split=split)
                 vel_c = vel_half + accel * (DT * 0.5)
             t_total = time.perf_counter() - t_start
             ms_per_step = (t_total / steps) * 1000
             return {"backend": backend, "N": N, "steps": steps,
                     "total_time_sec": t_total, "ms_per_step": ms_per_step,
-                    "energy_history": None, "hosts": hosts,
+                    "energy_history": None, "hosts": hosts, "split": split,
+                    "rows_per_host": mpi_man.partition_counts(N, hosts, split),
                     "success": True, "error": None}
         except Exception as e:
             return {"backend": backend, "N": N, "steps": steps,
@@ -254,10 +258,16 @@ def run_benchmark(backend, N, steps):
         }
 
 
-def run_all_benchmarks():
-    """Run all benchmark combinations."""
+def run_all_benchmarks(only=None):
+    """Run all benchmark combinations (ou so os backends em `only`)."""
+    global BACKENDS
+    if only:
+        unknown = [b for b in only if b not in N_PER_BACKEND]
+        if unknown:
+            raise SystemExit(f"backend(s) desconhecido(s): {unknown}; opcoes: {list(N_PER_BACKEND)}")
+        BACKENDS = list(only)
     results = []
-    total_tests = sum(len(v) for v in N_PER_BACKEND.values())
+    total_tests = sum(len(N_PER_BACKEND[b]) for b in (only or BACKENDS))
     current = 0
 
     print(f"Starting benchmark suite: {len(BACKENDS)} backends, {total_tests} testes no total")
@@ -493,6 +503,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plot-only", default=None, help="gera plots a partir de JSON existente (ex: benchmark_results/xxx.json)")
     ap.add_argument("--tag", default=None, help="sufixo dos PNGs no modo --plot-only")
+    ap.add_argument("--only", nargs="+", default=None, help="roda so estes backends (ex: --only numba mpi_manual mpi_manual_equal)")
     args = ap.parse_args()
 
     if args.plot_only:
@@ -507,7 +518,7 @@ def main():
     print("=" * 60)
 
     try:
-        results = run_all_benchmarks()
+        results = run_all_benchmarks(args.only)
     except KeyboardInterrupt:
         print("\nInterrompido! Gerando plots com resultados parciais...")
         try:

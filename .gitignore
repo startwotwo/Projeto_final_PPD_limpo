@@ -15,3 +15,5 @@ scripts/validation/moon_ias15.py
 scripts/validation/moon_ias15_full.py
 scripts/validation/moon_err_decomp.py
 notebooks/
+# entradas do benchmark do cluster (regeneraveis: cluster/export_bench_inputs.py)
+cluster/bench_inputs/

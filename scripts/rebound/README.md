@@ -13,3 +13,7 @@ para a validação lunar (§10.6 do README). Requer `pip install rebound`.
 - `live_vispy_rebound.py` — IAS15 ao vivo com follow
 - `sim_rebound.py`, `sim_rebound_vectors.py` — conversores Horizons→REBOUND
   (ELEMENTS e VECTORS; o modo VECTORS funciona para todos os corpos)
+- `earth_moon_check.py` — checagem exploratória Terra–Lua com IAS15 a partir do cache Horizons (rodar da raiz: lê `data/horizons_cache.json`)
+- `moons_horizons_check.py` — checagem exploratória de luas buscando vetores direto na API Horizons (precisa de internet)
+
+Os dois ficavam em `tests/`, mas não são testes: executam ao serem importados (REBOUND e API) e travavam o `pytest tests`.

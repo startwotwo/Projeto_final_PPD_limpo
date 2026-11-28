@@ -1,0 +1,15 @@
+job=1151993  maquinas=c[15,18]  processos=40
+Mon Nov  9 20:28:08 -03 2026
+
+=== processos por maquina ===
+     20 c15
+     20 c18
+
+=== execucao: ./nbody_mpi  ===
+[nbody_mpi] N=5000 steps=200 procs=40
+[nbody_mpi] E0_tot=-2.148874537854e-01  E1_tot=-2.148876126888e-01  drift=7.395e-07
+[nbody_mpi] tempo=1.249877 s  6.249 ms/step
+[nbody_mpi] arquivos: estado_final_p40.txt  energia_p40.txt
+
+=== fim: codigo de saida 0, 3.03 s no total ===
+Mon Nov  9 20:28:12 -03 2026

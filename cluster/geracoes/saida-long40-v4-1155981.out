@@ -1,0 +1,25 @@
+job=1155981  maquinas=c[12,17]  slots=40
+Sat Nov 28 17:12:39 -03 2026
+
+=== processos por maquina (mpirun -n 40) ===
+     20 c12
+     20 c17
+
+case,N,steps,procs,elapsed_s,ms_per_step,status
+--- bench_N500.in  P=40 ---
+bench_N500.in,500,2000,40,0.772331,0.386,0
+--- bench_N1000.in  P=40 ---
+bench_N1000.in,1000,2000,40,1.278815,0.639,0
+--- bench_N2000.in  P=40 ---
+bench_N2000.in,2000,1000,40,1.719477,1.719,0
+--- bench_N5000.in  P=40 ---
+bench_N5000.in,5000,500,40,3.550597,7.101,0
+--- bench_N10000.in  P=40 ---
+bench_N10000.in,10000,200,40,4.899496,24.497,0
+--- bench_N20000.in  P=40 ---
+bench_N20000.in,20000,50,40,4.518014,90.360,0
+--- bench_N50000.in  P=40 ---
+bench_N50000.in,50000,20,40,10.314006,515.700,0
+
+=== FIM ===
+Sat Nov 28 17:13:23 -03 2026

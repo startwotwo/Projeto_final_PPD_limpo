@@ -6,7 +6,7 @@ Divide N por i (row-wise) + Allgatherv via SSH pickle.
 
 Uso:
   python -m src.nbody_ssh_gambiarra --N 5000 --steps 100 --hosts hosts.json
-  hosts.json: [{"host":"localhost","threads":28},{"host":"200.18.98.132","port":2222,"user":"user","threads":8,"python":".venv/bin/python"}]
+  hosts.json: [{"host":"localhost","threads":28},{"host":"192.0.2.10","port":22,"user":"SEU_USUARIO","threads":8,"python":".venv/bin/python"}]
 
 Comunicação: SSH exec "python -" no worker, envia (pos,masses,i0,i1,G,eps) pickle via stdin, recebe accel[i0:i1] pickle via stdout.
 Latência ~5ms vs MPI 0.02ms — ótimo para relatório de granularidade.

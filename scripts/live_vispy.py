@@ -43,15 +43,18 @@ parser.add_argument("--axes", action="store_true", help="mostra eixos XYZ fixos 
 parser.add_argument("--axes-len", type=float, default=0.0, help="comprimento dos eixos (0 = escala automática da cena)")
 args = parser.parse_args()
 
-# solar: garante eps pequeno e dt pequeno para luas não espiralarem (a_lua ~0.0003, eps 0.05>>a destrói; dt 0.005>> período Io 0.001)
+# solar: eps e dt pequenos para as luas (1 unidade = 10 UA = 1,5e9 km).
+# eps=1e-7 = ~150 km de softening (desprezível até para Fobos, a 9.400 km de Marte);
+# o antigo 1e-5 (~15.000 km) cortava a força de Marte sobre Fobos para ~15% e ele escapava.
+# dt=1e-5 = ~26 min (config validada contra a Lua real, README §10.6). dt fixo:
+# o --adaptive (opcional) muda dt a cada passo e quebra a simpleticidade do leapfrog.
 if args.preset in ("solar", "solar_real", "solar_completo"):
-    if args.eps >= 1e-3:
-        print(f"[aviso] preset {args.preset} requer eps <=1e-04 para estabilidade lunar; forçando eps=1e-05 (era {args.eps})")
-        args.eps = 1e-5
-    if args.dt >= 1e-4:
-        print(f"[aviso] preset {args.preset} requer dt <=5e-05 para resolver órbitas lunares (período Io ~0.001); forçando dt=2e-05 (era {args.dt}) e adaptive=True")
-        args.dt = 2e-05
-        args.adaptive = True
+    if args.eps > 1e-6:
+        print(f"[aviso] preset {args.preset}: forçando eps=1e-07 (~150 km; era {args.eps}) para não amolecer as órbitas das luas")
+        args.eps = 1e-7
+    if args.dt > 1e-5:
+        print(f"[aviso] preset {args.preset}: forçando dt=1e-05 (~26 min; era {args.dt}) para resolver as órbitas das luas")
+        args.dt = 1e-5
 
 # --until DATA: calcula steps p/ chegar na data partindo da época do cache e congela lá
 # Aceita dia (2026-09-29), ISO com hora ('2026-09-26 16:49') ou com traços (2026-09-26-16-49)

@@ -1,0 +1,402 @@
+[
+  {
+    "backend": "numba",
+    "N": 500,
+    "steps": 100,
+    "total_time_sec": 0.01563370000803843,
+    "ms_per_step": 0.15633700008038431,
+    "energy_history": null,
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "numba",
+    "N": 1000,
+    "steps": 100,
+    "total_time_sec": 0.03041279996978119,
+    "ms_per_step": 0.3041279996978119,
+    "energy_history": null,
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "numba",
+    "N": 5000,
+    "steps": 100,
+    "total_time_sec": 0.5867824000306427,
+    "ms_per_step": 5.8678240003064275,
+    "energy_history": null,
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "numba",
+    "N": 10000,
+    "steps": 100,
+    "total_time_sec": 2.255525100044906,
+    "ms_per_step": 22.55525100044906,
+    "energy_history": null,
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "numba",
+    "N": 20000,
+    "steps": 100,
+    "total_time_sec": 8.84299319999991,
+    "ms_per_step": 88.4299319999991,
+    "energy_history": null,
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "numba",
+    "N": 50000,
+    "steps": 100,
+    "total_time_sec": 64.83807870000601,
+    "ms_per_step": 648.3807870000601,
+    "energy_history": null,
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "numba",
+    "N": 100000,
+    "steps": 10,
+    "total_time_sec": 28.223026300023776,
+    "ms_per_step": 2822.3026300023776,
+    "energy_history": null,
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual",
+    "N": 500,
+    "steps": 20,
+    "total_time_sec": 0.08216180000454187,
+    "ms_per_step": 4.108090000227094,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "threads",
+    "rows_per_host": [
+      389,
+      111
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual",
+    "N": 1000,
+    "steps": 20,
+    "total_time_sec": 0.14748769998550415,
+    "ms_per_step": 7.3743849992752075,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "threads",
+    "rows_per_host": [
+      778,
+      222
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual",
+    "N": 5000,
+    "steps": 20,
+    "total_time_sec": 0.9254898999934085,
+    "ms_per_step": 46.274494999670424,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "threads",
+    "rows_per_host": [
+      3889,
+      1111
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual",
+    "N": 10000,
+    "steps": 20,
+    "total_time_sec": 2.7741396999917924,
+    "ms_per_step": 138.70698499958962,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "threads",
+    "rows_per_host": [
+      7778,
+      2222
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual",
+    "N": 20000,
+    "steps": 20,
+    "total_time_sec": 9.712260000000242,
+    "ms_per_step": 485.6130000000121,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "threads",
+    "rows_per_host": [
+      15556,
+      4444
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual",
+    "N": 50000,
+    "steps": 20,
+    "total_time_sec": 55.05566670000553,
+    "ms_per_step": 2752.7833350002766,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "threads",
+    "rows_per_host": [
+      38889,
+      11111
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual_equal",
+    "N": 500,
+    "steps": 20,
+    "total_time_sec": 0.0895122000365518,
+    "ms_per_step": 4.47561000182759,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "equal",
+    "rows_per_host": [
+      250,
+      250
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual_equal",
+    "N": 1000,
+    "steps": 20,
+    "total_time_sec": 0.16798209998523816,
+    "ms_per_step": 8.399104999261908,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "equal",
+    "rows_per_host": [
+      500,
+      500
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual_equal",
+    "N": 5000,
+    "steps": 20,
+    "total_time_sec": 1.5953909000381827,
+    "ms_per_step": 79.76954500190914,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "equal",
+    "rows_per_host": [
+      2500,
+      2500
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual_equal",
+    "N": 10000,
+    "steps": 20,
+    "total_time_sec": 5.520001799974125,
+    "ms_per_step": 276.00008999870624,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "equal",
+    "rows_per_host": [
+      5000,
+      5000
+    ],
+    "success": true,
+    "error": null
+  },
+  {
+    "backend": "mpi_manual_equal",
+    "N": 20000,
+    "steps": 20,
+    "total_time_sec": 20.226449400011916,
+    "ms_per_step": 1011.3224700005958,
+    "energy_history": null,
+    "hosts": [
+      {
+        "host": "localhost",
+        "threads": 28
+      },
+      {
+        "host": "192.0.2.10",
+        "port": 5000,
+        "threads": 8,
+        "ssh_port": 22,
+        "user": "SEU_USUARIO",
+        "workdir": "~/projetoPPD",
+        "python": "~/projetoPPD/.venv/bin/python"
+      }
+    ],
+    "split": "equal",
+    "rows_per_host": [
+      10000,
+      10000
+    ],
+    "success": true,
+    "error": null
+  }
+]

@@ -986,7 +986,7 @@ def generate_solar_completo(
     Solar completo — usa VECTORS do horizons_cache.json (2026-01-01, mesma época).
     Posições heliocêntricas + planetocêntricas para luas, garantindo coerência:
     luas são heliocêntricas = planeta heliocêntrico + vetor planetocêntrico.
-    Garante estabilidade: eps efetivo <=1e-05 para não amolecer órbitas lunares,
+    Garante estabilidade: eps efetivo <=1e-07 (~150 km) para não amolecer órbitas lunares,
     e conversão de velocidade correta para G (S=0.1, T=sqrt(G*1000/4pi²)).
     Fallback: se cache ausente/corrompido, usa solar_real (estável).
     Sempre inclui TODAS as luas genuínas do cache (limite de labels é
@@ -999,7 +999,7 @@ def generate_solar_completo(
       labels: 0 Sol,1-8 planetas,9 luas,10 anões,11 asteroides
       names: lista na mesma ordem (ex: 'Sun','Jupiter','Mimas','S/2019 S1',...),
              extraída de 'Target body name' do próprio cache (nomes reais JPL).
-    Importante: simulação deve usar G igual e eps <=1e-05 para luas permanecerem ligadas.
+    Importante: simulação deve usar G igual e eps <=1e-07 (Fobos orbita a ~6e-6 unidades de Marte).
     """
     import pathlib, json, re, math
     S = 0.1  # AU -> AU/10
@@ -1011,7 +1011,7 @@ def generate_solar_completo(
     # eps efetivo pequeno para não suavizar gravidade lua-planeta (a_lua ~0.0003, eps=0.01 >> a)
     eps_eff = eps
     if with_moons and eps >= 1e-4:
-        eps_eff = 1e-5
+        eps_eff = 1e-7
     # para compatibilidade, ignora eps passado grande
 
     cache_path = pathlib.Path(cache_path) if cache_path else pathlib.Path("data/horizons_cache.json")

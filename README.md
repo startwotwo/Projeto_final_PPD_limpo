@@ -38,9 +38,9 @@ O projeto entrega, para o mesmo núcleo físico (mesma força gravitacional, mes
 |---|---|---|
 | Modelagem e estratégia de decomposição | Força vetorizada O(N²) + decomposição 1-D por partículas | `src/nbody_sequential.py` |
 | Threads / memória compartilhada | Numba `@njit(parallel=True)` + `prange` (OpenMP, 28 threads) | `src/nbody_numba.py` |
-| MPI / memória distribuída | `mpi4py` (Allgatherv) **e** MPI manual via sockets TCP em cluster heterogêneo real | `src/nbody_mpi.py`, `src/nbody_mpi_manual.py` |
+| MPI / memória distribuída | **C/MPI no cluster OpenHPC da UFSCar** (Slurm + OpenMPI, `MPI_Allgatherv`, até 40 ranks em 2 nós) + extra: passagem de mensagem manual por sockets TCP entre duas máquinas heterogêneas do laboratório | `cluster/nbody_mpi.c`, `src/nbody_mpi_manual.py` |
 | GPU | CuPy `RawKernel` (CUDA C) em RTX 4060 Ti, com variante de buffers persistentes | `src/nbody_gpu.py` |
-| Análise de desempenho | Suíte de benchmark automatizada, 10 backends com N até o teto viável de cada um (500–10M), gráficos comparativos padronizados | `run_benchmarks.py` |
+| Análise de desempenho | Suíte de benchmark automatizada, 11 backends com N até o teto viável de cada um (500–10M), gráficos comparativos padronizados | `run_benchmarks.py` |
 | Documentação | Este documento | `README.md` |
 
 Além do exigido, o grupo implementou uma quinta frente — **Barnes-Hut O(N log N)** — em seis variantes (sequencial, traversal paralela, GPU híbrida, GPU 100% device, build paralelo por octante e por ordenação Morton), o que permite discutir de forma mais completa o compromisso entre exatidão numérica, granularidade e balanceamento de carga em algoritmos hierárquicos.
@@ -96,7 +96,7 @@ $$
 
 
 
-É de implementação trivial e custa uma única avaliação de força por passo, mas é um método **não-simplético**: ele não preserva a estrutura geométrica (o volume no espaço de fase) do sistema hamiltoniano subjacente, o que se manifesta como um crescimento sistemático (não oscilatório) do erro de energia total ao longo do tempo — o sistema "ganha" energia numérica artificialmente.
+É de implementação trivial e custa uma única avaliação de força por passo. Atualizar a posição com a velocidade **já atualizada** é o que distingue esta variante do Euler explícito clássico (`x(t+dt) = x(t) + v(t)·dt`). Essa troca de ordem torna o método **simplético**: ele preserva o volume no espaço de fase, e por isso o erro de energia fica **limitado**, oscilando sem divergir. O Euler explícito, ao contrário, faz a órbita espiralar para fora e a energia crescer sem limite (painel (a) da Figura 1). O defeito do Euler semi-implícito é a **ordem**: ele é de 1ª ordem (erro global O(dt)) e não é simétrico no tempo, então a amplitude da oscilação de energia é proporcional a dt e muito maior que a do Leapfrog.
 
 **Leapfrog / Velocity Verlet** — método simplético de segunda ordem amplamente usado em dinâmica molecular e N-corpos astrofísico. A ideia central, e a razão de sua superioridade sobre o Euler, é que a velocidade é avaliada em um "meio-passo" entre as posições, de modo que metade da atualização de velocidade usa a aceleração do instante anterior e a outra metade usa a aceleração já recalculada na nova posição:
 
@@ -117,7 +117,11 @@ $$
 
 
 
-O ganho não é a eliminação do erro local de truncamento (ambos os métodos têm erro por passo do mesmo tipo), mas o fato de o Leapfrog ser **simplético**: o erro de energia não cresce monotonicamente, e sim **oscila em torno do valor correto**, porque o método "empresta" e "devolve" energia numérica de forma simétrica no tempo — quando a velocidade é subestimada em um meio-passo, a aceleração recalculada na posição já atualizada tende a compensar esse desvio no meio-passo seguinte. O efeito visível é que uma órbita que deveria ser circular se torna ligeiramente elíptica no Leapfrog (ao invés de espiralar para dentro ou para fora, como ocorre no Euler), e a energia total permanece limitada (bounded) por toda a simulação, em vez de divergir.
+Os dois métodos são simpléticos e custam uma avaliação de força por passo. A diferença está na **ordem** e na **simetria temporal**:
+
+- **Ordem.** O Euler semi-implícito tem erro local O(dt²) e global O(dt). O Leapfrog tem erro local O(dt³) e global O(dt²): dividir dt por 2 reduz o erro do Euler pela metade e o do Leapfrog por 4.
+- **Simetria (reversibilidade).** O Leapfrog divide o *kick* de velocidade em duas metades, uma com a aceleração do início do passo e outra com a do fim, em torno do *drift* de posição. O passo fica simétrico: integrar para trás com -dt desfaz exatamente o passo. O Euler aplica o *kick* inteiro com a aceleração do início, um viés de primeira ordem que a simetria do Leapfrog cancela.
+- **Consequência para a energia.** Um integrador simplético conserva exatamente uma energia "sombra" H̃, que difere da energia real H por um termo proporcional a dt^p, onde p é a ordem. Por isso nenhum dos dois deixa a energia divergir, mas a oscilação do Leapfrog (∝ dt²) é ordens de grandeza menor que a do Euler (∝ dt). Visualmente, uma órbita circular vira uma elipse levemente deformada e precessante nos dois métodos, muito menos no Leapfrog. Quem espirala para fora é o Euler **explícito**, que não é simplético.
 
 Essa diferença foi **medida diretamente** neste projeto (não apenas citada teoricamente): executando `test_energy_drift_leapfrog` com N=128, 200 passos, dt=1e-4, seed=42 (ver §14), obtivemos:
 
@@ -126,7 +130,7 @@ Essa diferença foi **medida diretamente** neste projeto (não apenas citada teo
 | Leapfrog | −9837.66298694 | −9837.66061279 | **2,413 × 10⁻⁷** |
 | Euler semi-implícito | −9837.66298694 | −9839.82033787 | **2,193 × 10⁻⁴** |
 
-O Leapfrog apresenta um drift de energia cerca de **três ordens de grandeza menor** que o Euler para o mesmo custo computacional (uma avaliação de força por passo em ambos os casos) — motivo pelo qual o Leapfrog é o integrador padrão de produção em todos os backends do projeto, sendo o Euler mantido apenas para fins didáticos e de comparação (§13).
+O Leapfrog apresenta um drift de energia cerca de **três ordens de grandeza menor** que o Euler para o mesmo custo computacional (uma avaliação de força por passo em ambos os casos). A diferença vem da ordem do método (2ª contra 1ª): os dois são simpléticos. Esse é o motivo pelo qual o Leapfrog é o integrador padrão de produção em todos os backends do projeto, sendo o Euler mantido apenas para fins didáticos e de comparação (§13).
 
 <figure>
   <img src="./assets/eulervsleapfrog.png" height="500" alt="Gráfico de desempenho">
@@ -166,14 +170,12 @@ O fator `1/2` em `E_pot` corrige a dupla contagem de cada par (i,j) e (j,i) no s
 
 A escolha de estratégia de decomposição decorre diretamente da estrutura do problema:
 
-- **Decomposição por partículas (row-wise), não por pares.** Como a força sobre cada partícula `i` depende de *todas* as demais posições, a única decomposição de dados que não exige comunicação em cada iteração do laço interno é particionar o conjunto de **partículas de saída** (o índice `i` do laço externo) entre unidades de processamento, mantendo cada unidade com acesso à posição de **todas** as partículas (réplica completa do vetor de posições). Essa é a estratégia usada em todos os backends paralelos deste projeto — threads (Numba `prange` sobre `i`), MPI (fatia `i ∈ [i0,i1)` por rank, réplica de `pos` via `Allgatherv`) e GPU (uma thread CUDA por partícula `i`).
+- **Decomposição por partículas (row-wise), não por pares.** Como a força sobre cada partícula `i` depende de *todas* as demais posições, a única decomposição de dados que não exige comunicação em cada iteração do laço interno é particionar o conjunto de **partículas de saída** (o índice `i` do laço externo) entre unidades de processamento, mantendo cada unidade com acesso à posição de **todas** as partículas (réplica completa do vetor de posições). Essa é a estratégia usada em todos os backends paralelos deste projeto — threads (Numba `prange` sobre `i`), MPI (fatia `i ∈ [i0,i1)` por rank, `pos`/`vel` replicados em todos os ranks e `Allgatherv` das acelerações) e GPU (uma thread CUDA por partícula `i`).
 - **Granularidade.** Em memória compartilhada, a granularidade é fina (uma iteração do laço externo por thread lógica, balanceada automaticamente pelo runtime `prange`/OpenMP). Em MPI, a granularidade é deliberadamente grossa — um único `Allgatherv` por passo de simulação (uma mensagem grande, não N mensagens pequenas), porque o custo de sincronização de rede é muito maior que o custo de sincronização de memória compartilhada; comunicar por partícula seria inviável.
-- **Comunicação.** Em memória compartilhada não há comunicação explícita (memória compartilhada real, apenas sincronização de barreira implícita ao fim do `prange`). Em MPI, o custo de comunicação por passo é O(N) (tamanho da mensagem `Allgatherv`, 24N bytes para posições em `float64`) e ocorre uma vez por passo — para N pequeno, esse custo pode dominar sobre o cálculo O(N²/P) por rank; para N grande, a computação domina (ver discussão de latência vs. banda em §5).
+- **Comunicação.** Em memória compartilhada não há comunicação explícita (memória compartilhada real, apenas sincronização de barreira implícita ao fim do `prange`). Em MPI, o custo de comunicação por passo é O(N) (o `Allgatherv` junta 24N bytes de acelerações em `float64`, ~120 KB em N=5000; cada rank envia 24N/P e recebe o resto) e ocorre uma vez por passo — para N pequeno, esse custo pode dominar sobre o cálculo O(N²/P) por rank; para N grande, a computação domina (ver discussão de latência vs. banda em §5).
 - **Balanceamento de carga.** Como o custo de calcular `a_i` é o mesmo para qualquer `i` (todas as partículas interagem com todas as outras, sem estrutura espacial no caso O(N²) direto), o balanceamento é trivial por contagem de índices (`N/P` partículas por rank/thread). Essa característica muda radicalmente no Barnes-Hut (§7), onde o custo por partícula depende da profundidade de árvore percorrida, tornando o balanceamento não trivial — motivo de uma seção dedicada.
 
-Essa decisão de decomposição está documentada nos comentários de `src/nbody_mpi.py`:
-
-> "Cada rank p detém fatia i ∈ [p·N/P, (p+1)·N/P) e calcula accel[i] = Σ_j G·m_j·r_ij/(r²+eps²)^{3/2}. Para calcular forças precisa de TODAS as posições a cada step ⇒ Allgather de pos (N,3) no início do step (...). Comunicação domina para N pequeno; para N grande computação O(N²/P) domina. Balanceamento trivial (N/P igual, mesmo custo por i). Granularidade grossa: 1 Allgather por step, mensagem única de 24·N bytes."
+Essa decisão de decomposição está implementada em `cluster/nbody_mpi.c` (`forces_slice` + `MPI_Allgatherv` a cada passo). Cada rank integra o vetor completo de posições e velocidades, uma redundância O(N) por rank, barata frente ao O(N²/P) da força, que evita uma segunda comunicação por passo. A validação bit a bit de §5.1 é consequência direta disso: cada aceleração é calculada inteira por um único rank, na mesma ordem de soma, para qualquer P.
 
 ---
 
@@ -184,8 +186,9 @@ O código está organizado por responsabilidade, com um único ponto de entrada 
 ```
 src/nbody_sequential.py        Física de referência: força vetorizada NumPy + tiled, integradores, energia
 src/nbody_numba.py             Kernel de força em @njit(parallel=True) + prange — 28 threads OpenMP
-src/nbody_mpi.py               MPI real via mpi4py (Allgatherv) + fallback multiprocessing.Pool
-src/nbody_mpi_manual.py        MPI "manual" via sockets TCP persistentes (cluster heterogêneo real)
+cluster/nbody_mpi.c            MPI real em C (OpenMPI) executado no cluster OpenHPC da UFSCar (§5.1, cluster/README.md)
+cluster/job_mpi*.sh            Scripts Slurm (modelo da disciplina, 40 ranks e varredura de N/P)
+src/nbody_mpi_manual.py        Passagem de mensagem manual via sockets TCP (2 máquinas do laboratório; divisão por threads ou igualitária)
 src/mpi_manual_worker.py       Processo servidor (worker) do MPI manual
 src/nbody_gpu.py               CuPy RawKernel (N² direto) + variante torch + buffers persistentes (`gpu_persist`)
 src/nbody_barnes_hut.py        Barnes-Hut: octree (build Numba) + traversal serial/paralela (Numba)
@@ -196,17 +199,18 @@ src/presets.py                 13 geradores de condições iniciais (galáxias, 
 src/presets_runner_fast.py     Dispatcher backend -> (compute_forces, total_energy, tag) + laço Leapfrog (`run_preset` repassa `names` em `res.names`)
 src/visualization.py           Plots matplotlib (energia, projeções) + fallback e roteamento para VisPy
 src/visualization_vispy.py     Renderização 3D interativa via VisPy (GPU)
-run_benchmarks.py              Suíte de benchmark automatizada (10 backends, N por backend até o teto viável, preset galaxy)
+run_benchmarks.py              Suíte de benchmark automatizada (11 backends, N por backend até o teto viável, preset galaxy)
 scripts/fetch_horizons.py      Cliente da API JPL Horizons (VECTORS + GM, planetas/luas/anões/espaçonaves)
 scripts/fetch_asteroids.py     Fetch paralelo de asteroides numerados -> NPZ compacto (com GM quando há)
 scripts/fetch_mpcorb.py        MPCORB (1,5M de corpos) -> NPZ: download único, Kepler vetorizado em Numba
 scripts/fetch_gm_merge.py      Preenche `gm` nos caches existentes sem refazer efemérides (só OBJ_DATA, com backoff)
+scripts/plot_strong_scaling.py Gráfico de speedup/eficiência (threads e ranks) a partir de dados já medidos (§4.3)
 scripts/propagate_to_today.py  Experimento de validação: propaga janeiro->data-alvo e compara com o cache da data (§10.6)
 generate_preset_images.py      Gera snapshot top-down (plano XY) do estado inicial de cada preset
 generate_solar_images.py       Snapshots top-down do sistema solar real + tabelas idx|nome|label (§9, §10)
 ```
 
-Essa separação permite que a mesma condição inicial (gerada por `src/presets.py`) seja executada em qualquer backend sem alteração de código do usuário — o único parâmetro que muda é a string `backend` (`"seq"`, `"numba"`, `"mpi_manual"`, `"gpu"`, `"gpu_persist"`, `"bh_par"`, `"bh_gpu"`, `"bh_gpu_full"`, entre outros), o que foi essencial para poder rodar a mesma suíte de benchmark de forma automatizada e comparável (§11, que detalha o laço de medição atual).
+Essa separação permite que a mesma condição inicial (gerada por `src/presets.py`) seja executada em qualquer backend sem alteração de código do usuário — o único parâmetro que muda é a string `backend` (`"seq"`, `"numba"`, `"mpi_manual"`, `"mpi_manual_equal"`, `"gpu"`, `"gpu_persist"`, `"bh_par"`, `"bh_gpu"`, `"bh_gpu_full"`, entre outros), o que foi essencial para poder rodar a mesma suíte de benchmark de forma automatizada e comparável (§11, que detalha o laço de medição atual).
 
 ---
 
@@ -220,7 +224,7 @@ Essa separação permite que a mesma condição inicial (gerada por `src/presets
 2. **`compute_forces`** — versão **vetorizada** com NumPy, usando *broadcasting*: os arrays de posição são expandidos para tensores `(N,N,3)` via `pos[np.newaxis,:,:] - pos[:,np.newaxis,:]`, e a soma sobre o eixo de interação é feita com uma única chamada `np.sum`. O ganho vem de o NumPy delegar o laço duplo para código C compilado (BLAS/loops otimizados internamente), evitando o overhead do interpretador Python por elemento. A limitação é a memória: uma matriz `(N,N,3)` de `float64` ocupa `24·N²` bytes — para N=10000, seriam ≈2,3 GB, o que motivou a terceira variante.
 3. **`compute_forces_tiled`** — a mesma vetorização, mas processando a dimensão `j` em blocos (*tiles*, padrão 512), mantendo o pico de memória em O(N·tile) em vez de O(N²). Não paraleliza nada adicionalmente; existe apenas para permitir rodar N grande sem esgotar a RAM.
 
-Este baseline sequencial (versão *tiled*) é o denominador usado para todos os cálculos de *speedup* reportados em §12.
+O backend `seq` da suíte de benchmark (§11–§12) usa a versão **vetorizada sem tiles** (`compute_forces`), que é o denominador dos *speedups* "vs. sequencial" de §12.2. Por isso esses números medem **otimização + paralelismo juntos**, não só paralelismo. O NumPy materializa tensores `(N,N,3)` temporários, enquanto o kernel Numba opera em escalares/registradores. Em N=20000 cada temporário ocupa 9,6 GB, e o ponto é sensível à RAM livre: na suíte de 28/11 (~22 GB livres no início) o `seq` cresceu 4,5× de 10k para 20k (o O(N²) prevê 4×), contra 6,2× na suíte de 01/10 (36,1 s/passo contra 24,1 s agora). A pressão de memória infla os *speedups* desse ponto. A medida de paralelismo propriamente dita está em §4.3 (mesmo kernel, 1 → 28 threads) e em §5.1 (mesmo binário, 1 → 40 ranks).
 
 ### 4.2 Numba: threads via `@njit(parallel=True)` + `prange`
 
@@ -237,73 +241,165 @@ O kernel de força em Numba (`compute_forces_numba`, `src/nbody_numba.py:29`) ev
 
 O paralelismo é configurável via `numba.set_num_threads()` e é auditável em tempo de execução por `numba.get_num_threads()` e `numba.threading_layer()` (usado, inclusive, para configurar precisamente quantas threads cada nó do cluster MPI manual deve usar — §5.2).
 
-### 4.3 Resultados sequencial vs. Numba
+### 4.3 Resultados: escalabilidade de threads (mesmo kernel)
 
-Ver tabela completa em §12. Em resumo, para o preset `galaxy`: o *speedup* do Numba sobre o sequencial cresce com N (109,64× em N=500; 177,50× em N=1000; 197,16× em N=5000; 179,05× em N=10000; 279,35× em N=20000), refletindo o fato de que o *overhead* fixo de despacho paralelo se torna relativamente menor à medida que o trabalho por thread aumenta. A antiga anomalia de N=500 (29,8 ms/passo, pior que o sequencial — discutida nas versões anteriores deste documento) desapareceu com a metodologia atual de warmup fora do cronômetro (0,12 ms/passo agora): era artefato de medição de "partida a frio" + contaminação por energia no laço, não característica do algoritmo — ver §12.4.
+A métrica correta de paralelismo em memória compartilhada é o **mesmo kernel** (`compute_forces_numba`) com 1 thread contra P threads (`numba.set_num_threads`). Medido por `cluster/bench_local_numba.py` (preset `galaxy`, N=5000, 200 passos Leapfrog, JIT aquecido fora do cronômetro, i7-14700K):
+
+| threads | ms/passo | speedup | eficiência |
+|---:|---:|---:|---:|
+| 1 | 57,89 | 1,00× | 100% |
+| 8 | 16,51 | 3,51× | 44% |
+| 28 | 6,07 | **9,54×** | 34% |
+
+Por que a eficiência fica longe de 100%:
+
+- **CPU híbrida.** O i7-14700K tem 8 P-cores (16 threads com hyperthreading) e 12 E-cores. As 28 threads lógicas equivalem a ~8 núcleos rápidos + 12 lentos, e o hyperthreading rende pouco num kernel limitado por ponto flutuante (as duas threads do mesmo P-core disputam as mesmas unidades de FMA). O teto realista fica bem abaixo de 28×.
+- **Balanceamento estático.** O `prange` divide as N iterações em blocos iguais por thread. Como o custo por `i` é constante, isso seria ótimo num processador homogêneo. Na CPU híbrida, porém, os blocos entregues aos E-cores terminam por último e a barreira no fim do `prange` espera por eles. É o mesmo problema de *straggler* do MPI manual heterogêneo (§5.2), dentro de um único chip.
+- **Fração serial.** A integração Leapfrog (O(N), NumPy) roda em uma thread entre as chamadas paralelas.
+- **Carga sustentada.** Em 5 repetições seguidas, o Numba com 28 threads ficou ~38% mais lento em N=50000 (provavelmente limite de potência; ver §5.1). A eficiência da tabela acima, medida numa única sequência, depende desse estado.
+
+![Strong scaling: Numba local vs C/MPI no cluster](benchmark_results/plots/strong_scaling.png)
+
+*Speedup e eficiência com o mesmo código, de 1 a P threads/ranks (gerado por `scripts/plot_strong_scaling.py` só a partir de dados já medidos). Em azul, Numba local; em laranja, C/MPI nos nós `fast`, ambos em N=5000. As linhas cinza são a varredura de N em dois nós `slow` inteiros (c3 + c4, Xeon v3), com os pontos de 40 ranks das execuções longas; N≤2000 fica só na tabela de §5.1.*
+
+Os *speedups* de 91–245× "vs. sequencial" das tabelas de §12.2 comparam o Numba com o NumPy vetorizado, e não com o próprio Numba de 1 thread. Eles somam o ganho de compilação (laço escalar em registradores contra tensores `(N,N,3)` em memória, ~23× em N=5000: 1334 ms do `seq` contra 57,9 ms do Numba de 1 thread) ao ganho de paralelismo (~9,5×). Ver ressalva em §4.1.
 
 ---
 
 ## 5. Implementação — Memória Distribuída (MPI)
 
-O projeto contém **duas** implementações de memória distribuída, por uma razão prática documentada no próprio código: o grupo dispunha de duas máquinas fisicamente distintas — um *master* Windows e um *worker* Linux — e MS-MPI (Windows) e OpenMPI/MPICH (Linux) não são interoperáveis entre si sem uma camada adicional. A primeira implementação (`nbody_mpi.py`) segue a API padrão `mpi4py`/MPI para fins de completude acadêmica (é a implementação "canônica", testável com `mpirun` em uma única máquina/SO); a segunda (`nbody_mpi_manual.py`) resolve, de fato, a execução distribuída real em cluster heterogêneo, usando apenas a biblioteca padrão do Python.
+A frente de memória distribuída tem duas partes:
 
-### 5.1 MPI com `mpi4py` (`src/nbody_mpi.py`)
+1. **C/MPI no cluster OpenHPC da UFSCar** (`cluster/`): a implementação MPI de fato, executada com Slurm + OpenMPI em 2 nós e até 40 ranks, validada bit a bit contra a referência Python (§5.1). Atende ao requisito do enunciado de execução no OpenHPC.
+2. **Passagem de mensagem manual por sockets TCP** (`src/nbody_mpi_manual.py`): um experimento extra, feito antes do acesso ao cluster, com duas máquinas reais e heterogêneas do laboratório. Ele **não** é mais rápido que a máquina local sozinha (§5.2), mas é o melhor exemplo prático do projeto sobre o impacto de comunicação e de balanceamento de carga com hardware desigual.
 
-Implementa o padrão de decomposição descrito em §2.4 com a API MPI real:
+### 5.1 C/MPI no cluster OpenHPC (`cluster/nbody_mpi.c`)
 
-- Cada rank calcula sua fatia local de acelerações (`_forces_slice`, acelerada por Numba quando disponível) para o intervalo de índices `[i0, i1)` que lhe cabe, com contagem `N//P + (1 se resto)` para balanceamento exato mesmo quando `N` não é múltiplo de `P`.
-- `comm.Allgatherv` recolhe os resultados parciais de todos os ranks e os redistribui para todos — a operação coletiva usada porque cada rank precisa do vetor de aceleração **completo** (todas as partículas) para o próximo passo do Leapfrog, mesmo tendo calculado apenas sua fatia.
-- Um *fallback* automático para `multiprocessing.Pool` (`compute_forces_mp`) permite emular a mesma API de paralelismo por passagem de mensagens sem exigir uma instalação MPI real — útil para desenvolvimento local e para ambientes como o Google Colab, onde instalar MPI é custoso.
+Detalhes completos, comandos e evidências (`saida-*.out`, CSVs) estão em [`cluster/README.md`](cluster/README.md).
 
-### 5.2 MPI Manual — sockets TCP persistentes em cluster heterogêneo real
+**Implementação.** Leitura de `entrada.in` no rank 0 e `MPI_Bcast` de parâmetros, posições, velocidades e massas. Fatias `counts[r] = N/P (+1 para os N%P primeiros ranks)`. A cada passo: kick-drift local, `forces_slice` da fatia, `MPI_Allgatherv` das acelerações e kick final. A energia usa os pares `i<j` da fatia de cada rank, somados com `MPI_Reduce`. O tempo é medido com `MPI_Wtime` entre duas barreiras.
 
-Esta é a implementação de memória distribuída efetivamente usada no cluster físico do grupo, e o principal artefato de arquitetura de comunicação do projeto.
+**Corretude.** A condição inicial é gerada pelo Python e gravada em `entrada.in`, e o estado final do cluster é comparado corpo a corpo com uma integração local de referência (Numba de 1 thread, sem `fastmath`, na mesma ordem de soma do C). Com 8 e 40 ranks, `max|dr| = max|dv| = 0`, ou seja, o resultado é **idêntico bit a bit**. A energia difere apenas em ~1e-14 relativo, por causa da ordem da soma no `MPI_Reduce`. O drift de energia é de 7,4e-7 em 200 passos.
 
-### Motivação: 
+**Strong scaling (N=5000, 200 passos, nós c15 + c18):**
 
- Uma tentativa inicial (`src/nbody_ssh_gambiarra.py`, mantida no repositório como registro do processo) despachava cada passo de simulação via SSH para a máquina remota — abrindo e fechando uma sessão SSH por quadro de simulação, com latência medida de ordem de **5 ms por chamada**, inviável para uma simulação de centenas de passos. A solução definitiva substitui SSH-por-quadro por **conexões TCP mantidas abertas durante toda a simulação** (um `socket.create_connection` por *worker*, reaproveitado a cada passo via um *pool* de conexões), reduzindo a latência de comunicação para a ordem de **0,05 ms** por chamada — um ganho de aproximadamente 100× apenas na camada de transporte, antes mesmo de qualquer ganho computacional.
+| ranks | ms/passo | speedup | eficiência |
+|---:|---:|---:|---:|
+| 1 | 153,76 | 1,00× | 100% |
+| 8 (4/nó) | 21,83 | 7,04× | 88% |
+| 40 (20/nó) | 6,25 | **24,6×** | 62% |
 
-### Arquitetura:
+**Varredura de N (20 passos, nós c3 + c4, Xeon E5-2650 v3, job `1155939` de 28/11/2026).** Dois nós inteiros reservados (20 ranks/nó, `--cpus-per-task=2`), todos os P no mesmo job; speedup e eficiência vs 1 rank. Dados em `cluster/bench_results_slow_1155939.csv`. Os c3/c4 são Xeons E5-2650 v3, de uma geração anterior à do c15 da tabela acima (v4), então os tempos absolutos das duas tabelas não se comparam (ver *Gerações de Xeon* abaixo).
 
-```
-Master (Windows, i7-14700K, 28 threads)                            Worker (CachyOS/Linux, i7-930, 8 threads)
-──────────────────────────────────────                              ──────────────────────────────────────
-hosts_manual.json:                                                   python -m src.mpi_manual_worker
-  [{"host":"localhost","threads":28},                                  --port 5000 --threads 8
-   {"host":"200.18.98.132","port":5000,             
-    "threads":8}]             
+| N | 1 rank (ms/passo) | 8 ranks | 20 ranks | 40 ranks (20 passos) | **40 ranks (execução longa)** |
+|---:|---:|---|---|---|---|
+| 500 | 2,38 | 0,829 ms (2,9×, 36%) | 0,301 ms (7,9×, 40%) | 0,325 ms (7,3×, 18%) | **0,294 ms (8,1×, 20%)** |
+| 1000 | 9,40 | 1,432 ms (6,6×, 82%) | 0,809 ms (11,6×, 58%) | 0,847 ms (11,1×, 28%) | **0,620 ms (15,2×, 38%)** |
+| 2000 | 37,51 | 5,163 ms (7,3×, 91%) | 4,574 ms (8,2×, 41%) | 2,665 ms (14,1×, 35%) | **1,651 ms (22,7×, 57%)** |
+| 5000 | 234,89 | 31,12 ms (7,5×, 94%) | 15,37 ms (15,3×, 76%) | 10,40 ms (22,6×, 56%) | **7,957 ms (29,5×, 74%)** |
+| 10000 | 940,29 | 123,46 ms (7,6×, 95%) | 55,56 ms (16,9×, 85%) | 29,57 ms (31,8×, 80%) | **29,55 ms (31,8×, 80%)** |
+| 20000 | 3754,21 | 492,38 ms (7,6×, 95%) | 219,74 ms (17,1×, 85%) | 109,83 ms (34,2×, 85%) | **109,83 ms (34,2×, 85%)** |
+| 50000 | 23513,65 | 3066,09 ms (7,7×, 96%) | 1362,39 ms (17,3×, 86%) | 683,68 ms (34,4×, 86%) | **683,51 ms (34,4×, 86%)** |
+| colisão N=1100, 300 passos | 11,37 | 1,696 ms (6,7×, 84%) | 0,970 ms (11,7×, 59%) | 0,757 ms (15,0×, 38%) | — |
 
-1. Abre 1 socket TCP por host remoto (pool)   ──────────────────────>  Aceita conexão, spawna thread por cliente
-2. A cada passo do Leapfrog:                                           numba.set_num_threads(8) local ao worker
-   - particiona N proporcionalmente às                                Recebe {pos, masses, i0, i1, G, eps} (pickle)
-     threads de cada host (round trunc. + resto                         via protocolo: header 4 bytes (uint32, big-
-     alocado ao host com mais threads)                                  endian) + payload pickle
-   - envia (pos completo, masses, i0, i1,                              Calcula _forces_slice com @njit(parallel=True)
-     G, eps) via pickle + header 4 bytes                                (mesmo kernel de src/nbody_numba.py)
-   - ThreadPoolExecutor despacha todos os                              Devolve accel[i0:i1] (pickle + header)
-     hosts em paralelo (inclusive a fatia             
-     local, executada in-process sem socket)              
-   - aguarda todas as respostas (barreira             
-     implícita — mesmo papel do Allgatherv)             
-   - concatena as fatias na ordem correta             
-     (np.vstack) → vetor de aceleração completo             
-```
+No caso N=50000 o estado final é idêntico (mesmo md5) com 1, 8, 20 e 40 ranks. Cada ponto do cluster é uma única execução.
 
-### Protocolo de mensagens:
-Cada mensagem é serializada com `pickle` (protocolo 4) e prefixada por um cabeçalho de 4 bytes (`struct.pack("!I", len(data))`) contendo o tamanho do payload — necessário porque TCP é um protocolo de fluxo de bytes sem delimitação de mensagens (*framing*), e sem esse cabeçalho um `recv()` poderia devolver um pacote fragmentado ou concatenado com o próximo. `TCP_NODELAY` é habilitado explicitamente nos sockets para desabilitar o algoritmo de Nagle, que por padrão atrasa pacotes pequenos para agrupá-los — um comportamento que aumentaria a latência exatamente nas mensagens pequenas e frequentes deste protocolo.
+**Por que há duas colunas de 40 ranks.** Com 20 passos, a janela cronometrada em N pequeno dura só dezenas ou centenas de milissegundos, curta demais: repetindo com mais passos (2000 em N=500 e 1000, 1000 em N=2000, 500 em N=5000; jobs `1155980`/`1155981`), N=5000 cai de 10,40 para 7,96 ms. De N=10000 em diante as duas medidas coincidem. As colunas de 8 e 20 ranks vêm só das execuções de 20 passos e, em N≤2000, subestimam a eficiência.
 
-**Heterogeneidade do cluster — balanceamento de carga proporcional.** Este é o ponto mais relevante de decisão de projeto desta frente do trabalho. O cluster é fisicamente heterogêneo:
+**Análise (comunicação × granularidade).** Valores de 40 ranks das execuções longas.
 
-| Papel | CPU | Threads usadas | Observação |
+- Por passo, cada rank faz O(N²/P) de trabalho e o `Allgatherv` move O(N) dados. A razão computação/comunicação cresce com N/P, e a tabela mostra isso: **para 40 ranks, a eficiência sobe com N** (20% em N=500 → 74% em N=5000 → 86% em N=50000) e satura perto de 86% de N=20000 em diante.
+- **Para N pequeno a eficiência com 40 ranks é baixa**: em N=500 cada rank calcula só ~12 linhas, e o passo é dominado pela latência do coletivo.
+- Com 8 ranks e N≥5000 a eficiência fica em 94–96%, e com 20 ranks cai para 76–86%. Parte dessa queda é do processador: no `c4` o clock passou de ≈2,9 GHz com 1 rank para ≈2,6 GHz com 20 ranks ocupados.
+- A granularidade é grossa de propósito: um único coletivo por passo, em vez de mensagens por partícula.
+- O balanceamento é por contagem de linhas, ótimo quando os nós do job são iguais (como `c3`+`c4`), pois o custo por `i` é constante. A partição `slow` mistura gerações de Xeon, então um job com nós diferentes teria o nó v3 como *straggler*.
+- O gráfico de §4.3 (`benchmark_results/plots/strong_scaling.png`) mostra parte destas curvas lado a lado com o Numba local.
+
+**Gerações de Xeon.** A diferença de desempenho entre nós vem do processador, não da partição: a `slow` mistura E5-2650 v3 (`c3`, `c4`) e E5-2630 v4 (`c12`, `c17`), e o `c15` da `fast` é v4. Mesmo binário e mesma entrada:
+
+| N, 1 rank (ms/passo) | `c3`: E5-2650 **v3** (`slow`) | `c12`: E5-2630 **v4** (`slow`) | `c17`: E5-2630 **v4** (`slow`) | `c15`: E5-2630 **v4** (`fast`) |
+|---:|---:|---:|---:|---:|
+| 5000 | 235,0 | 189,6* | 153,7 | 153,8 |
+| 20000 | 3762 | 2464 | 2462 | 2464 |
+
+Por núcleo o v4 é 1,53× mais rápido (1 rank) e 1,36× com 20 ranks no nó, porque sob carga o v3 mantém clock maior (≈2,6 contra 2,4 GHz; com 1 rank, ≈2,9 e ≈3,0 GHz). A diferença é, portanto, de trabalho por ciclo; uma hipótese não testada é a divisão e a raiz quadrada mais rápidas do v4 (Broadwell contra Haswell), que dominam o laço interno. \*O `c12` demora a subir o clock (2,2–2,5 GHz no início): iguala os outros v4 em execuções longas, mas fica mais lento nas curtas.
+
+**Contra a máquina local (i7-14700K, Numba 28 threads).** ms por passo; no cluster, 40 ranks em 2 nós (4 Xeons), execuções longas. No i7, "frio" é a primeira de 5 repetições seguidas e "sustentado" é a mediana delas.
+
+| N | i7 frio | i7 sustentado | Cluster v3, 40 ranks | Cluster v4, 40 ranks |
+|---:|---:|---:|---:|---:|
+| 500 | 0,16 | 0,16 | 0,29 | 0,39 |
+| 1000 | 0,27 | 0,39 | 0,62 | 0,64 |
+| 2000 | 0,95 | 1,21 | 1,65 | 1,72 |
+| 5000 | 5,75 | 7,06 | 7,96 | 7,10 |
+| 10000 | 22,20 | 28,91 | 29,55 | 24,50 |
+| 20000 | 87,80 | 113,8 | 109,8 | 90,36 |
+| 50000 | 555,8 | 729,9 | 683,5 | 515,7 |
+| 100000 | 2433,0 | 3006,1 | não medido | 2124,6 |
+
+O i7 fica mais lento ao longo das repetições (N=50000: 556 → 770 ms, +38%), provavelmente por limite de potência, e por isso o ponto de cruzamento é uma faixa:
+
+| | Contra o i7 frio | Contra o i7 sustentado |
+|---|---|---|
+| Cluster **v4** | i7 à frente até ~10 mil; empate em ~20 mil; cluster à frente a partir de 50 mil | empate em ~5 mil; **cluster à frente a partir de 10 mil** |
+| Cluster **v3** | i7 à frente em todos os N medidos | i7 à frente até 5 mil; equivalentes de 10 mil em diante (±6%) |
+
+- Há dados dos dois lados até 100 mil corpos (v4) e até 50 mil (v3).
+- Um único i7 supera um nó com 2 Xeons (N=20000: 114 ms sustentado contra 160 ms no `c15` com 20 ranks); são precisos 2 nós para alcançá-lo em N grande.
+- O cluster escala muito melhor (86% de eficiência em 40 ranks contra 34% do Numba em 28 threads, §4.3), o que compensa núcleos mais lentos quando N esconde a comunicação.
+- O par v4 usado (`c12`+`c17`) inclui o `c12`; a execução anterior de 200 passos em `c15`+`c18` foi ~10% mais rápida em N=5000 e 10000 (6,25 e 22,18 ms).
+
+Dados e scripts em `cluster/geracoes/` (detalhes em `cluster/README.md`).
+
+### 5.2 Extra: passagem de mensagem manual por sockets TCP (`src/nbody_mpi_manual.py`)
+
+**Motivação.** Antes do acesso ao OpenHPC, o grupo tinha duas máquinas físicas: um *master* Windows e um *worker* Linux. MS-MPI (Windows) e OpenMPI (Linux) não interoperam. Uma primeira tentativa (`src/nbody_ssh_gambiarra.py`, mantida como registro) abria uma sessão SSH por passo (~5 ms de latência por chamada). A versão final mantém **uma conexão TCP aberta por worker** durante toda a simulação (~0,05 ms de latência, só stdlib: `socket`, `pickle`, `struct`).
+
+**Protocolo.**
+
+- A cada passo, o master envia ao worker `{pos, masses, i0, i1, G, eps}` (pickle, protocolo 4) com um cabeçalho de 4 bytes (`struct.pack("!I", len)`). O cabeçalho é necessário porque TCP é um fluxo de bytes, sem delimitação de mensagens.
+- O worker calcula `accel[i0:i1]` com o mesmo kernel Numba e devolve o resultado.
+- `TCP_NODELAY` desliga o algoritmo de Nagle, que atrasaria mensagens pequenas.
+- A fatia local roda em paralelo à remota (`ThreadPoolExecutor`; o kernel Numba paralelo não bloqueia a outra thread no GIL), e o master espera ambas antes do próximo passo.
+- A topologia é **estrela**: o master envia as posições completas (24N bytes) e as massas a cada passo, e recebe só a fatia remota. Isso não é um `Allgatherv` simétrico.
+
+| Papel | CPU | Threads | Observação |
 |---|---|---|---|
-| Master | Intel Core i7-14700K @ 3,40 GHz | 28 | CPU híbrida (P-cores + E-cores), 2026, também hospeda a GPU RTX 4060 Ti |
-| Worker | Intel Core i7-930 @ 2,80 GHz | 8 | Nehalem (2009), acessado via LAN em `200.18.98.132:5000`, roda CachyOS (Linux) |
+| Master | Intel Core i7-14700K @ 3,40 GHz | 28 | Windows, CPU híbrida (8P + 12E) |
+| Worker | Intel Core i7-930 @ 2,80 GHz | 8 | Nehalem (2009), CachyOS, via LAN |
 
-Diferentemente da decomposição MPI padrão (§2.4), que assume unidades de processamento equivalentes e divide `N` em partes iguais, o `nbody_mpi_manual.py` calcula a fatia de cada host **proporcionalmente ao número de threads declarado** em `hosts_manual.json` (`w = threads_host / threads_total`; `count_host = round(N · w)`, com o resíduo de arredondamento alocado ao host de maior capacidade). Isso é essencial porque uma divisão igualitária (`N/2` para cada máquina) faria o *worker* de 2009 — com um terço da capacidade de processamento aritmético e menos que um terço dos *threads* do master — se tornar o gargalo (*straggler*) da simulação inteira: como o `ThreadPoolExecutor` aguarda **todos** os hosts antes de prosseguir ao próximo passo (barreira síncrona necessária pelo Leapfrog, que precisa do vetor de aceleração completo), o tempo de cada passo é determinado pelo host mais lento, não pela média.
+**Configuração.** `hosts_manual.json` e `hosts.json` trazem valores de exemplo (`192.0.2.10`, endereço reservado para documentação, e `SEU_USUARIO`). Substitua-os pelo IP e usuário do seu worker antes de rodar; o `scripts/deploy_mpi_manual.py` inicia o worker por SSH.
 
-Essa é uma manifestação direta e concreta do trade-off entre granularidade e balanceamento de carga citado no enunciado do trabalho: a granularidade de comunicação é grossa (uma única troca de mensagens por passo, como no MPI padrão), mas o balanceamento **não pode** ser ingênuo (particionamento uniforme), pois a heterogeneidade real do hardware disponível tornaria a granularidade grossa contraproducente — o host mais lento ficaria super-alocado e todo o *pipeline* pagaria o preço da sua lentidão a cada passo.
+**Duas políticas de divisão** (`--split` / backends `mpi_manual` e `mpi_manual_equal` em `run_benchmarks.py`):
 
-Os resultados de desempenho real medidos para este backend em cluster (preset `galaxy`, N=500…20000, §12) mostram que, mesmo com esse balanceamento proporcional, o custo de comunicação de rede (LAN real, não *loopback*) domina para N pequeno — o MPI manual só supera o sequencial a partir de N≈500 (*speedup* 1,31×) e seu ganho cresce lentamente com N (72,05× em N=20000) quando comparado ao Numba local (279,35× no mesmo N), evidenciando que a rede real (mesmo com sockets persistentes) tem uma "taxa de câmbio" de latência muito mais alta que a memória compartilhada — exatamente o comportamento teoricamente esperado e documentado em `src/nbody_mpi.py`: *"comunicação domina para N pequeno; para N grande computação O(N²/P) domina"*.
+| política | regra | N=20000 (master : worker) |
+|---|---|---|
+| `threads` (padrão) | linhas ∝ threads declaradas em `hosts_manual.json` (28 : 8) | 15556 : 4444 |
+| `equal` | N/P linhas por host | 10000 : 10000 |
+
+**Resultados (preset `galaxy`, mesma execução de 28/11/2026, `benchmark_results/benchmark_20261128_143524.json`; Numba com 100 passos, MPI manual com 20):**
+
+| N | Numba local 28t (ms/passo) | `mpi_manual` threads 28:8 | `mpi_manual_equal` N/2:N/2 |
+|---:|---:|---:|---:|
+| 500 | 0,15 | 4,66 (31,9× mais lento) | 4,70 (32,1× mais lento) |
+| 1000 | 0,39 | 7,46 (19,2× mais lento) | 8,59 (22,1× mais lento) |
+| 5000 | 5,75 | 47,76 (8,3× mais lento) | 80,50 (14,0× mais lento) |
+| 10000 | 22,77 | 138,83 (6,1× mais lento) | 276,33 (12,1× mais lento) |
+| 20000 | 98,34 | 487,28 (5,0× mais lento) | 1013,32 (10,3× mais lento) |
+
+Em N=50000 a divisão por threads levou 2749,08 ms/passo, contra 725,05 do Numba local. A divisão igualitária não foi medida acima de 20k.
+
+**Leitura.** Adicionar o worker **piora** o tempo em relação ao master sozinho, em todo N. A desvantagem cai com N (divisão por threads: 32× → 5,0× de N=500 a 20000), porque a computação O(N²) amortiza a latência e a transferência O(N) por passo, mas nunca vira ganho. Os motivos:
+
+1. **Straggler por heterogeneidade.** Nenhuma das duas políticas mede o desempenho real dos hosts.
+   - A divisão por threads supõe que uma thread do i7-930 vale uma do 14700K, o que é falso: são 15 anos de diferença de microarquitetura, sem AVX2/FMA. O worker recebe 22% das linhas, mas leva muito mais tempo que o master para processá-las, e o master fica ocioso esperando.
+   - A divisão igualitária agrava isso: o worker recebe 50% das linhas, e o tempo por passo praticamente dobra em relação à divisão por threads a partir de N=10000 (N=20000: 1013 contra 487 ms; em N=500–1000, onde a latência pesa mais, a diferença é pequena). Isso mostra que o tempo é ditado pelo worker lento (straggler), não pela rede.
+2. **Comunicação centralizada.** O master reenvia `pos` completo e as massas (constantes) a cada passo, serializados em pickle.
+3. **Kernel sem `fastmath`.** O kernel do worker e da fatia local usa `fastmath=False`, enquanto o backend `numba` usa `fastmath=True`. A comparação já parte desigual.
+
+**Lição de projeto.** Quando as unidades de processamento são heterogêneas, o balanceamento correto é por **desempenho medido**: cronometrar uma fatia de calibração em cada host e dar a cada um um peso ∝ 1/tempo. Contagem de threads ou divisão igual não servem. Para um host muito mais lento, o ótimo pode ser simplesmente não usá-lo. No cluster OpenHPC (§5.1), a divisão igualitária é a escolha certa desde que o job use nós iguais; a partição `slow` mistura gerações de Xeon, então vale fixar os nós (`-w`).
+
+**Segurança.** O worker faz `pickle.loads` de qualquer conexão na porta configurada, e desserializar pickle de origem não confiável permite execução remota de código. Ele só deve rodar em rede confiável, com a porta restrita por firewall ao IP do master.
 
 ---
 
@@ -322,11 +418,11 @@ O ganho de desempenho do `RawKernel` sobre as versões vetorizadas por *tiles* f
 
 ### 6.2 Buffers de dispositivo persistentes (`gpu_persist`)
 
-Uma segunda otimização, implementada como variante adicional (`compute_forces_cupy_fast_persistent`, backend `"gpu_persist"`), ataca um custo que o `RawKernel` simples ainda paga: a cada chamada, os arrays `pos`/`masses`/`accel` são **realocados** na memória de vídeo (`cp.asarray`) e transferidos *host → device*. Como o Leapfrog chama `compute_forces` uma vez por passo com o **mesmo N** durante toda a simulação, a variante persistente aloca os buffers de dispositivo **uma única vez** (na primeira chamada, ou quando N muda) e, nos passos seguintes, apenas atualiza o conteúdo via `.set()` — reduz o tráfego de alocação de memória de vídeo, mas não a transferência de dados em si (as posições mudam a cada passo e precisam ser reenviadas). Essa otimização se mostrou particularmente eficaz para N pequeno, onde o custo de alocação passa a ser proporcionalmente mais significativo que o próprio cálculo (`gpu_persist` chega a 0,08 ms/passo em N=500, contra 0,12 ms/passo do `gpu` sem persistência — ver tabela completa em §12).
+Uma segunda otimização, implementada como variante adicional (`compute_forces_cupy_fast_persistent`, backend `"gpu_persist"`), ataca um custo que o `RawKernel` simples ainda paga: a cada chamada, os arrays `pos`/`masses`/`accel` são **realocados** na memória de vídeo (`cp.asarray`) e transferidos *host → device*. Como o Leapfrog chama `compute_forces` uma vez por passo com o **mesmo N** durante toda a simulação, a variante persistente aloca os buffers de dispositivo **uma única vez** (na primeira chamada, ou quando N muda) e, nos passos seguintes, apenas atualiza o conteúdo via `.set()` — reduz o tráfego de alocação de memória de vídeo, mas não a transferência de dados em si (as posições mudam a cada passo e precisam ser reenviadas). Essa otimização se mostrou particularmente eficaz para N pequeno, onde o custo de alocação passa a ser proporcionalmente mais significativo que o próprio cálculo (`gpu_persist` chega a 0,07 ms/passo em N=500, contra 0,13 ms/passo do `gpu` sem persistência — ver tabela completa em §12).
 
 ### 6.3 Resultados
 
-Ver §12. O backend GPU (CuPy `RawKernel`, RTX 4060 Ti, 4352 núcleos CUDA) atinge *speedup* de 15893,47× sobre o sequencial em N=20000 — um resultado consistente com a arquitetura maciçamente paralela da GPU sendo aplicada a um problema embaraçosamente paralelo em granularidade fina (uma *thread* por partícula, sem dependência entre threads dentro do mesmo passo). A variante de buffers persistentes (`gpu_persist`, §12.1b) é marginalmente mais rápida em todos os N por eliminar a realocação por passo.
+Ver §12. O backend GPU (CuPy `RawKernel`, RTX 4060 Ti, 4352 núcleos CUDA) atinge *speedup* de 10136,58× sobre o sequencial em N=20000 — um resultado consistente com a arquitetura maciçamente paralela da GPU sendo aplicada a um problema embaraçosamente paralelo em granularidade fina (uma *thread* por partícula, sem dependência entre threads dentro do mesmo passo). A variante de buffers persistentes (`gpu_persist`, §12.1b) é marginalmente mais rápida em quase todos os N (empate técnico em 200k–500k) por eliminar a realocação por passo. Ressalva: os kernels de GPU usam `float32` e `rsqrtf`, enquanto o sequencial e o Numba usam `float64`. O número de 16.000× soma, portanto, paralelismo, compilação e redução de precisão, e não é uma comparação de igual para igual (ver §4.1).
 
 ---
 
@@ -359,7 +455,7 @@ onde `s` é o tamanho (lado) da célula da árvore e `d` a distância da partíc
 - **`build_octree_morton`** / `morton_codes_numba` — calcula códigos de Morton (Z-order, intercalação de bits das coordenadas x,y,z) em paralelo via `prange`, ordena as partículas por esse código (garantindo localidade espacial — partículas próximas no espaço ficam próximas na memória) e então constrói a árvore sobre os dados já ordenados, o que tende a reduzir a profundidade média de inserção.
 - **`compute_forces_bh_gpu`** (`src/nbody_bh_gpu.py`) — build da árvore ainda na CPU (Numba), mas o *percurso* (a parte O(N log N) dominante para N grande) é levado à GPU via `RawKernel` CUDA, com uma pilha local de 128 posições por *thread* (suficiente para profundidade de árvore até 16 níveis).
 - **`build_octree_gpu` / `compute_forces_bh_gpu_full`** (`src/nbody_bh_gpu_build.py`) — variante que pré-ordena as posições na GPU (`argsort` em CuPy sobre combinação linear x+1000y+10⁶z, aproximando localidade espacial) e delega o build ao construtor CPU sobre dados ordenados, reusando todos os buffers de dispositivo entre passos (posições, massas, árvore, aceleração — sem realocação nem reenvio de massas por passo). Esta é a variante que o dispatcher tenta usar por padrão para o backend `"bh_gpu"`, com `nbody_bh_gpu.compute_forces_bh_gpu` (build CPU) como *fallback* caso a importação falhe.
-- **`compute_forces_bh_gpu_device`** (backend `"bh_gpu_full"`, `src/nbody_bh_gpu_build.py`) — variante experimental de build **100% no dispositivo**: códigos de Morton via `RawKernel`, ordenação, folhas por códigos únicos e níveis internos por prefixo com agregação bottom-up, tudo em CuPy, sem nenhum laço por partícula no host. Verificada correta contra o método direto (erro relativo mediano 2,8% em N=5000 — na verdade *menor* que os 10,5% do híbrido, pois a árvore Morton-prefixo difere da árvore de inserção da CPU; fusão validada bit-idêntica ao pré-fusão via `git stash`). Otimização medida e incorporada: o perfil por seção (timing com sync entre seções, N=20000) mostrou bottom-up com `where` (44,6%) + link de filhos com `searchsorted` (37,9%) = 82,5% do build — ambos foram fundidos em `RawKernel` (`link_children_all`: 1 launch com busca binária inline; `bottomup_level`: 1 launch por nível; raiz vetorizada sem D2H). A fase 2 fundiu o restante (prefixos mark+cumsum+compact em 3 launches, centros top-down em 1 launch por nível, fills em 1 launch, loop de flags redundante removido), levando o patamar de ~40 ms para **~3 ms** (~600 → ~60 micro-operações por build) e o crossover contra o híbrido de 50–100k para **~2–3k** (o device já vence em 5k: 3,33 vs. 3,15 ms). No caminho, duas armadilhas reais: (i) o `mark` persistente de M×9 ints somaria ~1,4 GB parados em 10M — virou transiente; o ensure inicial de 4N superalocava a árvore em 2×, corrigido para a heurística 2N+8 (com realocação garantida se o M real exceder); (ii) com os buffers grandes, a sequência ascendente de N num único processo fragmenta o pool da CuPy (~2× mais lento em 10M que em processo fresco, 726 vs. 340 ms) — teto conservador, mesma condição dos demais backends. Detalhe de implementação já corrigido — grupos de massa zero recebiam COM na origem (`0/1e-30`), o que deslocava asteroides de massa nula; grupos sem massa agora preservam a posição do primeiro membro.
+- **`compute_forces_bh_gpu_device`** (backend `"bh_gpu_full"`, `src/nbody_bh_gpu_build.py`) — variante experimental de build **100% no dispositivo**: códigos de Morton via `RawKernel`, ordenação, folhas por códigos únicos e níveis internos por prefixo com agregação bottom-up, tudo em CuPy, sem nenhum laço por partícula no host. Verificada correta contra o método direto (erro relativo mediano 2,8% em N=5000 — na verdade *menor* que os 10,5% do híbrido, pois a árvore Morton-prefixo difere da árvore de inserção da CPU; fusão validada bit-idêntica ao pré-fusão via `git stash`). Otimização medida e incorporada: o perfil por seção (timing com sync entre seções, N=20000) mostrou bottom-up com `where` (44,6%) + link de filhos com `searchsorted` (37,9%) = 82,5% do build — ambos foram fundidos em `RawKernel` (`link_children_all`: 1 launch com busca binária inline; `bottomup_level`: 1 launch por nível; raiz vetorizada sem D2H). A fase 2 fundiu o restante (prefixos mark+cumsum+compact em 3 launches, centros top-down em 1 launch por nível, fills em 1 launch, loop de flags redundante removido), levando o patamar de ~40 ms para **~3 ms** (~600 → ~60 micro-operações por build) e o crossover contra o híbrido de 50–100k para **~2–3k** (o device já vence em 5k: 3,33 vs. 3,15 ms). No caminho, duas armadilhas reais: (i) o `mark` persistente de M×9 ints somaria ~1,4 GB parados em 10M — virou transiente; o ensure inicial de 4N superalocava a árvore em 2×, corrigido para a heurística 2N+8 (com realocação garantida se o M real exceder); (ii) com os buffers grandes, a sequência ascendente de N num único processo fragmenta o pool da CuPy (~2× mais lento em 10M que em processo fresco, 726 vs. 340 ms) — teto conservador, mesma condição dos demais backends. Detalhe de implementação já corrigido — grupos de massa zero recebiam COM na origem (`0/1e-30`), o que deslocava asteroides de massa nula; grupos sem massa agora preservam a posição do primeiro membro. *Nota (suíte de 28/11):* em N=5000 a ordem se inverteu (`bh_gpu_full` 4,68 contra `bh_gpu` 3,63 ms); nessa faixa os dois ficam próximos e o resultado oscila entre execuções.
 *As medições de desempenho dessas variantes — o crossover N²×BH e o teto de VRAM — estão em §12.5–§12.6, após os resultados gerais (§12.1–§12.4), para leitura em ordem de generalidade: primeiro o panorama de todos os backends, depois os mergulhos especializados.*
 
 ### 7.3 Limitação de exatidão
@@ -407,7 +503,7 @@ Os scripts `scripts/live_vispy.py` (3D) e `scripts/live_pygame.py` (2D) comparti
 | Setas `↑/↓` | Navegam pelas luas do corpo ancorado em ordem orbital (mapeamento lua→planeta calculado uma vez no startup, pelo corpo não-lua mais próximo) |
 | `--sunray` | Linha amarela Sol→Terra (direção da luz), atualizada por quadro |
 | `--hold` | Não fecha a janela ao fim dos passos (congela no estado final) |
-| `--until DATA` | Calcula os passos para ir da época do cache até a data/hora (`2026-09-29`, `'2026-09-26 16:49'` ou `2026-09-26-16-49`, com dias fracionários) e congela na chegada; desliga o `adaptive` (dt fixo, para a conta fechar exata); o título mostra a data simulada avançando |
+| `--until DATA` | Calcula os passos para ir da época do cache até a data/hora (`2026-09-29`, `'2026-09-26 16:49'` ou `2026-09-26-16-49`, com dias fracionários) e congela na chegada; usa dt fixo, desligando o `--adaptive` se passado, para a conta fechar exata; o título mostra a data simulada avançando |
 | `--topdown` | Trava a câmera no polo da eclíptica (compara forma do cinturão sem paralaxe de rotação) |
 | `--cache`, `--asteroids`, `--asteroids-cache` | Selecionam o cache Horizons e quantos asteroides reais anexar (§10) |
 | `--debug-labels` | Imprime posição-mundo corpo vs. texto e salva `debug_labels.png` no passo 30 (diagnóstico de posicionamento de texto) |
@@ -624,11 +720,13 @@ Para responder objetivamente "a simulação bate com a realidade?", o grupo prop
 
 | Configuração | Erro no vetor Terra→Lua | Elongação em 29/09 (real 150,08°) |
 |---|---|---|
-| Leapfrog padrão (`eps=1e-5`, `dt=2e-5`) | 129.830 km (~20°) | 169,84° |
+| Leapfrog, config antiga (`eps=1e-5`, `dt=2e-5`) | 129.830 km (~20°) | 169,84° |
 | **Leapfrog fino (`eps=1e-6`, `dt=1e-5`)** | **7.733 km (2,1%)** | **151,29°** |
 | IAS15 3-corpos, massas exatas (teto do modelo) | 6.332 km, 100% transversal | — |
 
 O erro residual é só de fase (forma e plano orbitais perfeitos), e a referência IAS15 confirma o modelo: **a posição simulada bate com a real**. As 9 luas cheias do ano caem a menos de ~2 dias das datas reais, a Terra fecha a 0,05% de 1 UA e a energia tem drift ~10⁻⁷ — precisão de visualização/curiosidade científica, não de efeméride.
+
+**Softening e passo no sistema solar (configuração padrão atual: `eps=1e-7`, `dt=1e-5`).** Uma unidade de distância vale 10 UA, então `eps=1e-5` equivale a ~15.000 km. Isso pouco afeta a Lua (384.000 km), mas destrói as luas próximas: Fobos orbita a ~9.400 km de Marte e, com o softening de Plummer `(r²/(r²+ε²))^{3/2}`, sentia só ~15% da gravidade real. Numa integração de 10 dias ele escapava para ~460.000 km, e Deimos dobrava de distância. Os visualizadores (`live_vispy.py`, `live_pygame.py`) e o `propagate_to_today.py` passaram a usar `eps=1e-7` (~150 km, efeito desprezível para todas as luas) e `dt=1e-5` (~26 min). Com essa configuração, Fobos permanece ligado (9.235–10.250 km em 10 dias) e Deimos fica estável. Para a Lua, `eps=1e-7` e `eps=1e-6` são equivalentes, porque o softening já era ~4×10⁻⁶ da distância Terra–Lua, e por isso a linha "fino" da tabela vale para o padrão atual. Limitação remanescente: luas com período de poucas horas (Fobos 7,7 h, Metis 7,1 h, Naiad 7,1 h) têm só ~16–17 passos por órbita, o que deixa a órbita mais excêntrica que a real. Resolvê-las exigiria `dt` ainda menor ou passos individuais por corpo. O `--adaptive` (opcional) varia dt a cada passo, o que quebra a simpleticidade do Leapfrog, e não é usado por padrão.
 
 Reprodução: `scripts/propagate_to_today.py` (`--until`, `--cache1`, `--eps/--dt`) e o flag `--until DATA` do `live_vispy.py`, que integra da época do cache até a data (com hora exata, ex. `2026-09-26 16:49`) e congela (`--hold`).
 
@@ -661,15 +759,15 @@ A suíte de benchmark (`run_benchmarks.py`) foi projetada para comparar, de form
 | Parâmetro | Valor |
 |---|---|
 | Preset | `galaxy` (`generate_spiral_galaxy`, 70% disco / 30% bojo) |
-| Valores de N | por backend, do comparável (500) ao teto viável: `seq` até 20k, `numba` até 100k, `gpu` até 500k, `gpu_persist` até 2M, `bh` até 200k, `bh_par`/`bh_morton` até 500k, `bh_gpu` até 5M, `bh_gpu_full` até 10M, `mpi_manual` até 20k (tetos sondados em `scripts/probe_limits.py` para nenhum teste passar de ~4 min) |
-| Passos por execução | 100 no regime rápido; reduzido onde o passo é caro (`seq`: 5 em 10k, 2 em 20k; N≥100k: 10; N≥1M: 3–5 — ver `get_steps`) |
+| Valores de N | por backend, do comparável (500) ao teto viável: `seq` até 20k, `numba` até 100k, `gpu` até 500k, `gpu_persist` até 2M, `bh` até 200k, `bh_par`/`bh_morton` até 500k, `bh_gpu` até 5M, `bh_gpu_full` até 10M, `mpi_manual` até 50k, `mpi_manual_equal` até 20k (tetos sondados em `scripts/probe_limits.py` para nenhum teste passar de ~4 min) |
+| Passos por execução | 100 no regime rápido; reduzido onde o passo é caro (`seq`: 5 em 10k, 2 em 20k; N≥100k: 10; N≥1M: 3–5; `mpi_manual*`: 20 — ver `get_steps`) |
 | `dt` | 0,005 |
 | `eps` (softening) | 0,05 |
 | Semente aleatória | 42 (fixa — mesma condição inicial em todos os backends e execuções) |
 | Integrador | Leapfrog manual cronometrado, com **warmup fora do cronômetro** (1 chamada — compilação Numba/CUDA não entra na medida) e **sem computo de energia no laço** |
 | Métrica registrada | `total_time_sec` (tempo total medido com `time.perf_counter()`) e `ms_per_step` (`total_time_sec/steps × 1000`), ou seja, força+integração puras |
 
-**Ressalvas metodológicas (declaradas no próprio `run_benchmarks.py`):** (i) o `ms_per_step` é normalizado pelos passos efetivos, mas o **tempo total** de pontos com poucos passos não é comparável ao dos pontos de 100 passos — a tabela §12.1 mostra ambos lado a lado com os passos explícitos; (ii) a energia foi retirada do laço de tempo porque seu custo próprio (O(N²) em Python puro no `seq`) contaminava a medida — na suíte anterior, `seq` em N=20000 media 95,7 s/passo contra 36,1 s/passo agora (2 avaliações de energia ≈ 1,6× o custo da força), e `gpu_persist` em N=20000 media 6,56 ms contra 2,24 ms agora (3 avaliações de energia Numba); conservação de energia continua medida separadamente (§13).
+**Ressalvas metodológicas:** (i) o `ms_per_step` é normalizado pelos passos efetivos, mas o **tempo total** de pontos com poucos passos não é comparável ao dos pontos de 100 passos — a tabela §12.1 mostra ambos lado a lado com os passos explícitos; (ii) a energia foi retirada do laço de tempo porque seu custo próprio (O(N²), em NumPy no `seq`) contaminava a medida — numa suíte anterior, `seq` em N=20000 media 95,7 s/passo contra 36,1 s/passo na suíte de 01/10, já sem energia (2 avaliações de energia ≈ 1,6× o custo da força), e `gpu_persist` em N=20000 media 6,56 ms contra 2,21 ms agora (3 avaliações de energia Numba); conservação de energia continua medida separadamente (§13); (iii) cada ponto é **uma única execução**. O Numba local depende do estado térmico/de potência do processador: em 5 repetições seguidas (`cluster/geracoes/local_numba_reps.json`) o tempo subiu até ~38% da primeira para a última nos N grandes, e entre suítes no mesmo dia variou na mesma ordem; diferenças desse tamanho entre números de Numba não são significativas.
 
 **Hardware e software utilizados na medição:**
 
@@ -686,7 +784,7 @@ A suíte de benchmark (`run_benchmarks.py`) foi projetada para comparar, de form
 | PyTorch | 2.5.1+cu121 |
 | VisPy | 0.16.2 |
 
-Os seis backends solicitados nesta documentação — **sequencial, Numba (threads), MPI manual, GPU (CuPy), Barnes-Hut paralelo (`bh_par`) e Barnes-Hut GPU (`bh_gpu`)** — foram extraídos da execução mais completa e recente da suíte (`benchmark_results/benchmark_20261001_132909.json`, 89 testes em 2026-10-01 — ver metodologia §11).
+Todos os números de §12.1–§12.4 vêm de uma única execução da suíte completa (`benchmark_results/benchmark_20261128_143524.json`, 94 testes, 11 backends, 2026-11-28). A §12.5 e os pontos marcados com ‡ são experimentos anteriores (01/10), identificados como tal.
 
 ---
 
@@ -696,36 +794,46 @@ Os seis backends solicitados nesta documentação — **sequencial, Numba (threa
 
 | Backend | N | Passos executados | Tempo total (s) | Tempo médio/passo (ms) |
 |---|---:|---:|---:|---:|
-| **seq** | 500 | 100 | 1,2823 | 12,8229 |
-| **seq** | 1000 | 100 | 6,0120 | 60,1205 |
-| **seq** | 5000 | 100 | 152,2883 | 1522,8826 |
-| **seq** | 10000 | **5**\* | 29,2943 | 5858,8591 |
-| **seq** | 20000 | **2**\* | 72,2065 | 36103,2464 |
-| **numba** | 500 | 100 | 0,0117 | 0,1170 |
-| **numba** | 1000 | 100 | 0,0339 | 0,3387 |
-| **numba** | 5000 | 100 | 0,7724 | 7,7240 |
-| **numba** | 10000 | 100 | 3,2722 | 32,7216 |
-| **numba** | 20000 | 100 | 12,9242 | 129,2421 |
-| **mpi_manual** | 500 | 100 | 0,9780 | 9,7798 |
-| **mpi_manual** | 1000 | 100 | 0,7460 | 7,4598 |
-| **mpi_manual** | 5000 | 100 | 5,0123 | 50,1233 |
-| **mpi_manual** | 10000 | 100 | 14,6600 | 146,6000 |
-| **mpi_manual** | 20000 | 100 | 50,1095 | 501,0953 |
-| **gpu** (CuPy) | 500 | 100 | 0,0122 | 0,1215 |
-| **gpu** (CuPy) | 1000 | 100 | 0,0166 | 0,1664 |
-| **gpu** (CuPy) | 5000 | 100 | 0,0425 | 0,4245 |
-| **gpu** (CuPy) | 10000 | 100 | 0,0801 | 0,8015 |
-| **gpu** (CuPy) | 20000 | 100 | 0,2272 | 2,2716 |
-| **bh_par** | 500 | 100 | 0,0223 | 0,2227 |
-| **bh_par** | 1000 | 100 | 0,0389 | 0,3895 |
-| **bh_par** | 5000 | 100 | 0,3357 | 3,3571 |
-| **bh_par** | 10000 | 100 | 0,8488 | 8,4880 |
-| **bh_par** | 20000 | 100 | 1,7923 | 17,9225 |
-| **bh_gpu** | 500 | 100 | 0,2743 | 2,7431 |
-| **bh_gpu** | 1000 | 100 | 0,1121 | 1,1211 |
-| **bh_gpu** | 5000 | 100 | 0,3331 | 3,3307 |
-| **bh_gpu** | 10000 | 100 | 0,6408 | 6,4080 |
-| **bh_gpu** | 20000 | 100 | 1,3339 | 13,3388 |
+| **seq** | 500 | 100 | 1,3331 | 13,3312 |
+| **seq** | 1000 | 100 | 5,4188 | 54,1882 |
+| **seq** | 5000 | 100 | 133,3678 | 1333,6782 |
+| **seq** | 10000 | **5**\* | 26,9081 | 5381,6249 |
+| **seq** | 20000 | **2**\* | 48,2701 | 24135,0689 |
+| **numba** | 500 | 100 | 0,0146 | 0,1462 |
+| **numba** | 1000 | 100 | 0,0389 | 0,3891 |
+| **numba** | 5000 | 100 | 0,5753 | 5,7529 |
+| **numba** | 10000 | 100 | 2,2770 | 22,7702 |
+| **numba** | 20000 | 100 | 9,8341 | 98,3410 |
+| **mpi_manual** | 500 | 20 | 0,0932 | 4,6622 |
+| **mpi_manual** | 1000 | 20 | 0,1493 | 7,4626 |
+| **mpi_manual** | 5000 | 20 | 0,9552 | 47,7622 |
+| **mpi_manual** | 10000 | 20 | 2,7766 | 138,8288 |
+| **mpi_manual** | 20000 | 20 | 9,7457 | 487,2843 |
+| **mpi_manual_equal** | 500 | 20 | 0,0939 | 4,6959 |
+| **mpi_manual_equal** | 1000 | 20 | 0,1718 | 8,5909 |
+| **mpi_manual_equal** | 5000 | 20 | 1,6100 | 80,5003 |
+| **mpi_manual_equal** | 10000 | 20 | 5,5266 | 276,3289 |
+| **mpi_manual_equal** | 20000 | 20 | 20,2664 | 1013,3187 |
+| **gpu** (CuPy) | 500 | 100 | 0,0133 | 0,1330 |
+| **gpu** (CuPy) | 1000 | 100 | 0,0226 | 0,2264 |
+| **gpu** (CuPy) | 5000 | 100 | 0,0454 | 0,4538 |
+| **gpu** (CuPy) | 10000 | 100 | 0,0857 | 0,8567 |
+| **gpu** (CuPy) | 20000 | 100 | 0,2381 | 2,3810 |
+| **gpu_persist** (CuPy) | 500 | 100 | 0,0074 | 0,0743 |
+| **gpu_persist** (CuPy) | 1000 | 100 | 0,0107 | 0,1070 |
+| **gpu_persist** (CuPy) | 5000 | 100 | 0,0340 | 0,3400 |
+| **gpu_persist** (CuPy) | 10000 | 100 | 0,0726 | 0,7259 |
+| **gpu_persist** (CuPy) | 20000 | 100 | 0,2211 | 2,2112 |
+| **bh_par** | 500 | 100 | 0,0275 | 0,2755 |
+| **bh_par** | 1000 | 100 | 0,0482 | 0,4825 |
+| **bh_par** | 5000 | 100 | 0,3674 | 3,6739 |
+| **bh_par** | 10000 | 100 | 0,7838 | 7,8383 |
+| **bh_par** | 20000 | 100 | 1,5837 | 15,8375 |
+| **bh_gpu** | 500 | 100 | 0,2967 | 2,9667 |
+| **bh_gpu** | 1000 | 100 | 0,1164 | 1,1643 |
+| **bh_gpu** | 5000 | 100 | 0,3625 | 3,6252 |
+| **bh_gpu** | 10000 | 100 | 0,6209 | 6,2085 |
+| **bh_gpu** | 20000 | 100 | 1,1599 | 11,5994 |
 
 *\* Ver ressalvas em §11 — `seq` executou passos reduzidos por inviabilidade de tempo; `ms_per_step` é normalizado, mas `total_time_sec` não é comparável às linhas de 100 passos.*
 
@@ -733,38 +841,42 @@ Os seis backends solicitados nesta documentação — **sequencial, Numba (threa
 
 | Backend | 50k | 100k | 200k | 500k | 1M | 2M | 5M | 10M |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| numba | 830,62 (100) | 3207,58 (10) | — | — | — | — | — | — |
-| gpu | 10,58 (100) | 36,96 (10) | 132,14 (10) | 793,95 (10) | — | — | — | — |
-| gpu_persist | 10,53 (100) | 37,06 (10) | 133,52 (10) | 810,66 (10) | 3188,86 (3) | 12643,37 (3) | — | 325011,97‡ |
-| bh | 185,31 (100) | 399,75 (100) | 859,85 (10) | — | — | — | — | — |
-| bh_par | 54,90 (100) | 125,62 (100) | 246,30 (10) | 571,04 (10) | — | — | — | — |
-| bh_morton | 62,89 (100) | 133,77 (100) | 247,61 (10) | 534,60 (10) | — | — | — | — |
-| bh_gpu | 41,24 (100) | 101,57 (10) | 195,71 (10) | 376,79 (10) | 779,23 (3) | 1620,47 (3) | 4898,03 (3) | 23546,14‡ |
-| bh_gpu_full | 5,90 (100) | 12,41 (100) | 19,05 (100) | 38,25 (100) | 71,45 (5) | 151,40 (5) | 382,52 (5) | 735,19 (3) |
+| numba | 725,05 (100) | 2966,51 (10) | — | — | — | — | — | — |
+| mpi_manual | 2749,08 (20) | — | — | — | — | — | — | — |
+| gpu | 10,71 (100) | 37,11 (10) | 132,61 (10) | 782,98 (10) | — | — | — | — |
+| gpu_persist | 10,57 (100) | 36,61 (10) | 132,52 (10) | 786,57 (10) | 3112,98 (3) | 12438,44 (3) | — | 325011,97‡ |
+| bh | 177,79 (100) | 375,44 (100) | 798,24 (10) | — | — | — | — | — |
+| bh_par | 49,74 (100) | 109,24 (100) | 227,81 (10) | 521,91 (10) | — | — | — | — |
+| bh_morton | 57,09 (100) | 120,49 (100) | 228,99 (10) | 509,00 (10) | — | — | — | — |
+| bh_gpu | 37,84 (100) | 95,33 (10) | 208,98 (10) | 370,75 (10) | 740,69 (3) | 1574,32 (3) | 4694,15 (3) | 23546,14‡ |
+| bh_gpu_full | 7,28 (100) | 11,45 (100) | 17,55 (100) | 42,21 (100) | 69,05 (5) | 122,61 (5) | 309,89 (5) | 654,55 (3) |
 
-**Passos entre parênteses.<br>‡ Probes de parede de tempo (1–2 passos, mesma metodologia — `probe_limits.json`); o ponto `bh_gpu_full` 10M foi confirmado em processo fresco dedicado (685,43 ms, média de 3 trials). "—" = além do teto viável do backend (tempo proibitivo ou memória). O muro seguinte, 20M, está em §7.4.*
+**Passos entre parênteses.<br>‡ Probes de parede de tempo de 01/10 (1–2 passos, mesma metodologia — `probe_limits.json`), não repetidos na suíte de 28/11; O ponto `bh_gpu_full` 10M é da própria suíte (sequência ascendente de N); em processo fresco dedicado ele mediu 343 ms (08/09, `gpu_vs_bh_20260908_134332.json`) — ver §12.5, nota (i). "—" = além do teto viável do backend (tempo proibitivo ou memória). O muro seguinte, 20M, está em §12.6.*
 
 ### 12.2 Speedup vs. sequencial (por tempo médio/passo)
 
+> **Como ler esta tabela.** O denominador é o `seq` NumPy vetorizado (tensores `(N,N,3)` em `float64`), não um código compilado de 1 thread. Estes números somam três efeitos: compilação (Numba/CUDA contra NumPy), paralelismo e, na GPU, precisão `float32`. O ponto de N=20000 depende da RAM livre, porque o `seq` sofre pressão de memória (§4.1). O ganho **só de paralelismo** está em §4.3 (Numba 1 → 28 threads: 9,5×) e em §5.1 (C/MPI 1 → 40 ranks: 24,6×). O `mpi_manual` é comparado com o Numba local em §5.2.
+
 | Backend | N=500 | N=1000 | N=5000 | N=10000 | N=20000 |
 |---|---:|---:|---:|---:|---:|
-| numba | 109,64× | 177,50× | 197,16× | 179,05× | 279,35× |
-| mpi_manual | 1,31× | 8,06× | 30,38× | 39,96× | 72,05× |
-| gpu | 105,52× | 361,27× | 3587,28× | 7310,20× | 15893,47× |
-| gpu_persist | 159,13× | 549,02× | 4426,37× | 8264,71× | **16099,59×** |
-| bh_par | 57,58× | 154,37× | 453,62× | 690,25× | 2014,41× |
-| bh_gpu | 4,67× | 53,62× | 457,23× | 914,30× | 2706,63× |
-| bh_gpu_full | 18,39× | 69,62× | 497,30× | 1899,14× | 10508,89× |
+| numba | 91,17× | 139,28× | 231,83× | 236,35× | 245,42× |
+| mpi_manual | 2,86× | 7,26× | 27,92× | 38,76× | 49,53× |
+| mpi_manual_equal | 2,84× | 6,31× | 16,57× | 19,48× | 23,82× |
+| gpu | 100,24× | 239,38× | 2938,89× | 6281,96× | 10136,58× |
+| gpu_persist | 179,53× | 506,32× | 3923,16× | 7413,91× | **10914,72×** |
+| bh_par | 48,40× | 112,31× | 363,01× | 686,58× | 1523,92× |
+| bh_gpu | 4,49× | 46,54× | 367,89× | 866,82× | 2080,71× |
+| bh_gpu_full | 16,65× | 60,22× | 284,88× | 1501,87× | 6103,42× |
 
 ### 12.3 Gráficos comparativos
 
-Gerados automaticamente por `run_benchmarks.py` a partir do arquivo completo de resultados (10 backends, N por backend até seu teto viável), comparando tempo por passo em função de N — todos os plots usam a mesma cor por backend (`BACKEND_COLORS`, `run_benchmarks.py`) e o log-log traz inclinações de referência O(N²)/O(N log N) ancoradas em pontos medidos:
+Gerados automaticamente por `run_benchmarks.py` a partir do arquivo completo de resultados (11 backends, N por backend até seu teto viável), comparando tempo por passo em função de N — todos os plots usam a mesma cor por backend (`BACKEND_COLORS`, `run_benchmarks.py`) e o log-log traz inclinações de referência O(N²)/O(N log N) ancoradas em pontos medidos:
 
-![Tempo por passo (linear)](benchmark_results/plots/benchmark_ms_per_step_linear_20261001_132909.png)
+![Tempo por passo (linear)](benchmark_results/plots/benchmark_ms_per_step_linear_20261128_143524.png)
 
-![Tempo por passo (log-log)](benchmark_results/plots/benchmark_ms_per_step_loglog_20261001_132909.png)
+![Tempo por passo (log-log)](benchmark_results/plots/benchmark_ms_per_step_loglog_20261128_143524.png)
 
-![Speedup vs. sequencial](benchmark_results/plots/benchmark_speedup_20261001_132909.png)
+![Speedup vs. sequencial](benchmark_results/plots/benchmark_speedup_20261128_143524.png)
 
 *Observação: apenas os N medidos no backend sequencial (N ≤ 20000) entram neste gráfico — speedups fora dessa faixa não são definidos, pois o `seq` não foi executado acima de 20000 (teto viável, §11).*
 
@@ -774,11 +886,11 @@ Gerados automaticamente por `run_benchmarks.py` a partir do arquivo completo de 
 
 ### 12.4 Análise
 
-- **Força bruta em GPU (`gpu_persist`) domina em termos absolutos** em todo o intervalo comparável (500–20000), o backend mais rápido para cada N individualmente, com *speedup* crescente até **~16100×** em N=20000 — esperado: o problema é embaraçosamente paralelo em granularidade fina, e a GPU oferece ordens de grandeza mais unidades de execução simultâneas que a CPU. A variante com buffers persistentes vence a com realocação por passo em todos os N (ex. 2,24 vs. 2,27 ms em 20k).
-- **`bh_par` × `bh_gpu`: há um crossover interno em N≈5000** (0,22 vs. 2,74 ms em 500 a favor do paralelo-CPU; empate técnico em 5000, 3,36 vs. 3,33 ms; híbrido-GPU vence de 10k em diante, 6,41 vs. 8,49 ms) — corrigindo a afirmação anterior deste documento, que dava `bh_par` como vencedor em todo o intervalo: a releitura dos dados mostra que ela só valia até ~5k. Abaixo disso, o custo fixo de transferência CPU↔GPU da árvore supera o ganho do percurso na GPU; acima, o percurso GPU compensa. Coerente com §12.5.
-- **`mpi_manual` tem o menor *speedup* entre os backends paralelos** em todo o intervalo — coerente com §5.2: o custo de comunicação de rede real (LAN, não *loopback*, entre um master de 28 threads e um worker de 8 threads de hardware de 2009) não desaparece com o aumento de N tão rapidamente quanto sincronização de memória compartilhada (Numba) ou PCIe (GPU); ainda assim, o *speedup* cresce monotonicamente com N (1,31× → 72,05×), confirmando que a fração dominada pela computação aumenta com N, como previsto em §2.4.
-- **A anomalia JIT de N=500 desapareceu — e isso também é resultado.** Na suíte anterior, o Numba media 29,83 ms em N=500 (*speedup* 0,44×, mais lento que o sequencial); na metodologia atual (warmup explícito fora do cronômetro + sem energia no laço), o mesmo ponto mede 0,12 ms (*speedup* 109,64×). A "anomalia" era artefato de medição fria + contaminação por energia, não propriedade do backend — antes/depois documentado. A lição metodológica permanece (benchmarks JIT devem separar medição fria de quente), agora demonstrada nos dois sentidos.
-- **As complexidades aparecem nos dados, não só na teoria.** No log-log geral, `seq`/`numba`/`gpu`/`gpu_persist` sobem ~4× a cada dobra de N (assinatura O(N²): ex. `gpu_persist` 37,06 → 133,52 de 100k a 200k, ×3,6; 133,52 → 810,66 até 500k, ×6,07 para ×2,5 N contra ×6,25 teóricos), enquanto `bh`/`bh_par`/`bh_morton` sobem ~2,1× (O(N log N): ex. `bh` 185,31 → 399,75 → 859,85 de 50k a 200k). As referências do gráfico partem do mesmo N (âncora em 200k, declarada na legenda — regra única nos dois scripts): a O(N²) acerta `gpu_persist` em 10M a 2,4%, e a O(N log N) vira limite superior do `bh_gpu_full` acima de ~1M (efeito de ocupação da GPU, detalhado em §12.5).
+- **Força bruta em GPU (`gpu_persist`) domina em termos absolutos** em todo o intervalo comparável (500–20000), o backend mais rápido para cada N individualmente, com *speedup* crescente até **~10900×** em N=20000 — esperado: o problema é embaraçosamente paralelo em granularidade fina, e a GPU oferece ordens de grandeza mais unidades de execução simultâneas que a CPU. A variante com buffers persistentes vence a com realocação por passo em todo esse intervalo (ex. 2,21 vs. 2,38 ms em 20k).
+- **`bh_par` × `bh_gpu`: há um crossover interno em N≈5000** (0,28 vs. 2,97 ms em 500 a favor do paralelo-CPU; empate técnico em 5000, 3,67 vs. 3,63 ms; híbrido-GPU vence de 10k em diante, 6,21 vs. 7,84 ms). Abaixo disso, o custo fixo de transferência CPU↔GPU da árvore supera o ganho do percurso na GPU; acima, o percurso GPU compensa. Coerente com §12.5.
+- **`mpi_manual` é mais lento que o Numba local sozinho em todo N** (§5.2): na divisão por threads, de 32× mais lento em N=500 a 5,0× em N=20000; a divisão igualitária leva cerca do dobro do tempo a partir de N=10000. Os 49,5× "vs. seq" da tabela acima vêm apenas de o denominador ser o NumPy. A desvantagem diminui com N porque a computação O(N²) amortiza a comunicação O(N), mas o worker de 2009 é o *straggler* de todo passo. O MPI que escala de fato é o C/MPI do cluster (§5.1: 24,6× com 40 ranks).
+- **A anomalia JIT de N=500 desapareceu — e isso também é resultado.** Na suíte anterior, o Numba media 29,83 ms em N=500 (*speedup* 0,44×, mais lento que o sequencial); na metodologia atual (warmup explícito fora do cronômetro + sem energia no laço), o mesmo ponto mede 0,15 ms (*speedup* 91,17×). A "anomalia" era artefato de medição fria + contaminação por energia, não propriedade do backend — antes/depois documentado. A lição metodológica permanece (benchmarks JIT devem separar medição fria de quente), agora demonstrada nos dois sentidos.
+- **As complexidades aparecem nos dados, não só na teoria.** No log-log geral, `seq`/`numba`/`gpu`/`gpu_persist` sobem ~4× a cada dobra de N para N grande (assinatura O(N²): ex. `gpu_persist` 36,61 → 132,52 ms de 100k a 200k, ×3,6; 132,52 → 786,57 até 500k, ×5,94 para ×2,5 em N, contra ×6,25 teóricos), enquanto `bh`/`bh_par`/`bh_morton` sobem ~2,1× (O(N log N): ex. `bh` 177,79 → 375,44 → 798,24 de 50k a 200k). As referências do gráfico partem do mesmo N (âncora em 200k, declarada na legenda — regra única nos dois scripts), e a O(N log N) vira limite superior do `bh_gpu_full` acima de ~1M (efeito de ocupação da GPU, detalhado em §12.5).
 
 ### 12.5 Quando Barnes-Hut vence o método direto: comparativo a três
 
@@ -796,6 +908,8 @@ O crossover foi medido a três — força bruta (`gpu_persist`), Barnes-Hut híb
 | 2 000 000 | 12825,50 | 1679,89 | 149,13 | **BH device** (11–86×) |
 | 5 000 000 | 81494,76 | 5027,28 | 386,45 | **BH device** (13–211×) |
 | 10 000 000 | 325011,97\* | 23546,14\* | 725,55 | **BH device** (**448×** sobre o N², 32× sobre o híbrido) |
+
+*Esta tabela e o gráfico abaixo são o experimento dedicado de 01/10 (`benchmark_gpu_vs_bh.py`), não repetido em 28/11; por isso os valores diferem um pouco de §12.1b, onde as mesmas conclusões se mantêm (N² vence em 20k, `bh_gpu_full` vence de 50k em diante).*
 
 *\* Probes de 1–2 passos (`probe_limits.json`): o N² em 10M custa 325 s/passo (5,4 min) — a hipótese de que seria impraticável foi testada, não presumida; por O(N²), 20M custaria ~22 min/passo.*
 
@@ -844,7 +958,7 @@ Complementando a comparação teórica de §2.2, o grupo gerou comparações de 
 ![Energia — Kepler](data_final/energy_compare_kepler.png)
 ![Energia — Disk](data_final/energy_compare_disk.png)
 
-Em todos os presets analisados, o padrão teórico descrito em §2.2 se confirma visualmente: o drift de energia do Leapfrog permanece **limitado (oscilante em torno de um valor pequeno)** ao longo de toda a simulação, enquanto o do Euler semi-implícito cresce de forma sistemática — a diferença sendo tipicamente de várias ordens de grandeza no drift final, consistente com a medição numérica direta reportada em §2.2 (2,413×10⁻⁷ Leapfrog vs. 2,193×10⁻⁴ Euler, para o caso de teste controlado N=128).
+Em todos os presets analisados, o padrão teórico descrito em §2.2 se confirma visualmente: os dois integradores mantêm a energia **limitada**, sem divergência, como esperado de métodos simpléticos. No Kepler, por exemplo, o erro do Euler sobe e volta a descer ao longo da órbita. Mas a amplitude do erro do Euler (1ª ordem) é tipicamente de 2 a 3 ordens de grandeza maior que a do Leapfrog (2ª ordem), consistente com a medição numérica direta reportada em §2.2 (2,413×10⁻⁷ Leapfrog vs. 2,193×10⁻⁴ Euler, para o caso de teste controlado N=128).
 
 ---
 
@@ -870,18 +984,19 @@ Este conjunto de testes valida a corretude do **núcleo físico compartilhado** 
 | Critério do enunciado | Onde está atendido neste projeto |
 |---|---|
 | Modelagem e estratégia (2,0) | §2 — força com softening de Plummer, dois integradores comparados e medidos, decomposição por partículas justificada teórica e experimentalmente |
-| Threads/OpenMP — memória compartilhada (2,0) | §4 — Numba `@njit(parallel=True)`/`prange`, explicação da cadeia de compilação (Python→Numba IR→LLVM IR→nativo), *speedup* de até ~279× medido (N=20000) |
-| MPI — memória distribuída (2,0) | §5 — implementação `mpi4py` padrão **e** implementação real em cluster físico heterogêneo (sockets TCP persistentes), com balanceamento de carga proporcional à capacidade heterogênea de cada nó, executada em hardware real (não simulação de MPI em uma única máquina) |
-| GPU (1,0) | §6 — CuPy `RawKernel` (CUDA C manual) em RTX 4060 Ti, com variante de buffers persistentes; *speedup* de até ~16100× medido (N=20000) |
-| Análise de desempenho (1,5) | §11–§12 — suíte de benchmark automatizada e reprodutível, 10 backends com N até o teto viável de cada um (500–10M), tempo total e por passo, gráficos comparativos padronizados com referências O(N²)/O(N log N), análise crítica de anomalias reais (warm-up JIT antes/depois, crossover N²×BH anotado) |
+| Threads/OpenMP — memória compartilhada (2,5) | §4 — Numba `@njit(parallel=True)`/`prange`, cadeia de compilação (Python→Numba IR→LLVM IR→nativo), escalabilidade 1→28 threads com o mesmo kernel (9,5×, 34%) e análise do desbalanceamento na CPU híbrida |
+| MPI — memória distribuída (2,5) | §5.1 — C/MPI executado no **OpenHPC da UFSCar** (Slurm/OpenMPI, 2 nós, até 40 ranks), validado bit a bit, com strong scaling em 40 ranks (24,6× em N=5000 nos nós c15/c18; 34,4×, 86% de eficiência, em N=50000 nos nós c3/c4) e análise comunicação × granularidade. §5.2 — extra: passagem de mensagem por sockets entre máquinas heterogêneas, com as duas políticas de divisão e análise do *straggler* |
+| GPU (extra — fora da rubrica atual) | §6 — CuPy `RawKernel` (CUDA C manual) em RTX 4060 Ti, com variante de buffers persistentes (`float32`; ver ressalvas em §6.3/§12.2) |
+| Análise de desempenho (1,5) | §11–§12 — suíte de benchmark automatizada e reprodutível, 11 backends com N até o teto viável de cada um (500–10M), tempo total e por passo, gráficos comparativos padronizados com referências O(N²)/O(N log N), análise crítica de anomalias reais (warm-up JIT antes/depois, crossover N²×BH anotado) |
 | Documentação (1,5) | Este documento — modelagem, arquitetura, decisões de projeto justificadas (por que Numba, por que CuPy RawKernel, por que VisPy, por que sockets TCP em vez de SSH), limitações declaradas explicitamente |
 
-Além do exigido, o projeto demonstra: (i) um algoritmo hierárquico O(N log N) completo (Barnes-Hut, §7) em seis variantes, com análise de crossover medida experimentalmente (não apenas estimada) contra a força bruta em GPU; (ii) execução real — não simulada — em um cluster heterogêneo com hardware de gerações distintas (2009 e 2026); (iii) integração com uma fonte de dados científicos real e externa (NASA JPL Horizons, §10), com análise honesta de suas limitações de robustez (parsing de texto, rate limiting, cobertura parcial); (iv) **validação do modelo contra a realidade observável** (§10.6): propagação janeiro→setembro/2026 confrontada com efemérides independentes da mesma data e com as luas cheias do ano, incluindo referência de precisão (IAS15) para separar erro de integrador de erro de modelo; (v) ingestão em massa de 1,5 milhão de corpos reais sem API (MPCORB, §10.7), com tratamento explícito de épocas mistas e massas desconhecidas.
+Além do exigido, o projeto demonstra: (i) um algoritmo hierárquico O(N log N) completo (Barnes-Hut, §7) em seis variantes, com análise de crossover medida experimentalmente (não apenas estimada) contra a força bruta em GPU; (ii) além do cluster OpenHPC, uma execução distribuída real entre duas máquinas de gerações distintas (2009 e 2026), que mostra na prática o custo de ignorar a heterogeneidade; (iii) integração com uma fonte de dados científicos real e externa (NASA JPL Horizons, §10), com análise honesta de suas limitações de robustez (parsing de texto, rate limiting, cobertura parcial); (iv) **validação do modelo contra a realidade observável** (§10.6): propagação janeiro→setembro/2026 confrontada com efemérides independentes da mesma data e com as luas cheias do ano, incluindo referência de precisão (IAS15) para separar erro de integrador de erro de modelo; (v) ingestão em massa de 1,5 milhão de corpos reais sem API (MPCORB, §10.7), com tratamento explícito de épocas mistas e massas desconhecidas.
 
 **Limitações gerais do projeto, declaradas para transparência acadêmica:**
 
 - O *build* paralelo por octante do Barnes-Hut (`build_octree_mp`) é uma demonstração de conceito de paralelismo na fase de construção da árvore, ainda não integrada ao caminho de produção (retorna a árvore serial para o cálculo de força, conforme documentado em §7.2).
-- A implementação MPI padrão (`mpi4py`) não foi exercitada em cluster real neste conjunto de benchmarks (por incompatibilidade de MS-MPI/OpenMPI entre os sistemas operacionais disponíveis ao grupo); a variante MPI manual por sockets TCP foi a usada para os resultados de memória distribuída reportados em §12, sendo funcionalmente equivalente em termos de padrão de comunicação (decomposição 1-D + coleta coletiva por passo).
+- A passagem de mensagem por sockets (§5.2) divide o trabalho por contagem de threads ou igualmente, e não por desempenho medido. Por isso é mais lenta que o master sozinho; o balanceamento calibrado foi identificado, mas não implementado.
+- O benchmark do cluster tem uma única execução por ponto (ver `cluster/README.md`).
 - Como próximo passo natural para escalar além de dezenas de milhões de partículas, o método de **Fast Multipole Method (FMM)**, O(N), foi identificado (mas não implementado) como sucessor natural do Barnes-Hut, conforme registrado em `docs/BARNES_HUT.md`.
 
 ---

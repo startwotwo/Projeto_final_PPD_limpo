@@ -6,7 +6,7 @@ conexões TCP mantidas abertas (latência ~0.05 ms, 100× melhor).
 
 Arquitetura:
   Master (Windows)                     Worker (Linux/CachyOS)
-  - hosts.json: [{"host":"200.18.98.132","port":5000,"threads":8}]
+  - hosts.json: [{"host":"192.0.2.10","port":5000,"threads":8}]
   - No início: master faz socket.create_connection((host,port)) 1× por worker,
     mantém em pool. Worker roda `python -m src.mpi_manual_worker --port 5000`.
   - Por step: master envia (pos,masses,i0,i1,G,eps) via pickle+header 4B,
@@ -14,7 +14,11 @@ Arquitetura:
     ThreadPoolExecutor faz Allgatherv em paralelo.
   - Sem SSH, sem mpirun, só Python stdlib (socket, pickle, struct).
 
-Decomposição 1-D row-wise + Allgather, idêntica a nbody_mpi.py:96
+Decomposição 1-D row-wise (mesma do cluster/nbody_mpi.c), com duas políticas de divisão:
+  split="threads" (padrão): fatia de cada host ∝ threads declaradas em hosts.json
+  split="equal":             N/P linhas por host, ignorando a capacidade
+Nenhuma das duas mede o desempenho real do host: com hardware heterogêneo
+(14700K x i7-930) o worker lento vira straggler nas duas (ver README §5.2).
 Cada rank calcula accel[i0:i1] = Σ_j G m_j r_ij/(r²+eps²)^{3/2}
 
 Uso:
@@ -22,7 +26,7 @@ Uso:
   python -m src.mpi_manual_worker --port 5000 --threads 8
   # Master (Windows):
   python -m src.nbody_mpi_manual --N 5000 --steps 100 --hosts hosts.json
-  hosts.json: [{"host":"localhost","threads":28},{"host":"200.18.98.132","port":5000,"threads":8}]
+  hosts.json: [{"host":"localhost","threads":28},{"host":"192.0.2.10","port":5000,"threads":8}]
 
 Fallback: se hosts.json ausente ou só localhost → usa multiprocessing.Pool local
 sem sockets (mesma API).
@@ -36,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 Vec3 = npt.NDArray[np.float64]
 
 # ------------------------------------------------------------------
-# Núcleo numba reutilizado (igual nbody_mpi.py:37)
+# Núcleo numba (mesmo laço do cluster/nbody_mpi.c, sem fastmath)
 # ------------------------------------------------------------------
 try:
     import numba
@@ -174,23 +178,33 @@ def _run_local_slice(pos, masses, i0, i1, G, eps):
 # ------------------------------------------------------------------
 # API principal — Allgatherv manual
 # ------------------------------------------------------------------
-def compute_forces_mpi_manual(pos, masses, G=1.0, eps=0.02, hosts=None):
+SPLITS=("threads","equal")
+
+def partition_counts(N, hosts, split="threads"):
+    """Linhas por host. 'threads': proporcional a hosts[i]['threads'] (resto vai
+    para o host com mais threads). 'equal': N//P (+1 para os primeiros N%P)."""
+    if split not in SPLITS:
+        raise ValueError(f"split desconhecido: {split} (use {SPLITS})")
+    P=len(hosts)
+    if split=="equal":
+        return [N//P + (1 if r < N%P else 0) for r in range(P)]
+    total_threads=sum(int(h.get("threads",1)) for h in hosts)
+    counts=[int(round(N*int(h.get("threads",1))/total_threads)) for h in hosts]
+    diff=N-sum(counts)
+    if diff!=0:
+        idx_max=max(range(P), key=lambda i: hosts[i].get("threads",1))
+        counts[idx_max]+=diff
+    return counts
+
+def compute_forces_mpi_manual(pos, masses, G=1.0, eps=0.02, hosts=None, split="threads"):
     if hosts is None:
         p=pathlib.Path("hosts.json")
         if p.exists():
             hosts=json.loads(p.read_text(encoding="utf-8"))
         else:
             hosts=[{"host":"localhost","threads":28}]
-    total_threads=sum(int(h.get("threads",1)) for h in hosts)
     N=pos.shape[0]
-    counts=[]
-    for h in hosts:
-        w=int(h.get("threads",1))/total_threads
-        counts.append(int(round(N*w)))
-    diff=N-sum(counts)
-    if diff!=0:
-        idx_max=max(range(len(hosts)), key=lambda i: hosts[i].get("threads",1))
-        counts[idx_max]+=diff
+    counts=partition_counts(N, hosts, split)
     slices=[]
     start=0
     for c in counts:
@@ -224,7 +238,7 @@ def compute_forces_mp_manual(pos, masses, G=1.0, eps=0.02, nproc=None):
         parts=pool.starmap(_forces_slice, args)
     return np.vstack(parts)
 
-def run_simulation_mpi_manual(N=2000, steps=200, dt=0.005, eps=0.05, G=1.0, seed=42, preset="galaxy", hosts=None, verbose=True):
+def run_simulation_mpi_manual(N=2000, steps=200, dt=0.005, eps=0.05, G=1.0, seed=42, preset="galaxy", hosts=None, verbose=True, split="threads"):
     import time
     global VERBOSE_MPI
     try:
@@ -243,9 +257,9 @@ def run_simulation_mpi_manual(N=2000, steps=200, dt=0.005, eps=0.05, G=1.0, seed
     else:
         pos,vel,masses,_=generate_spiral_galaxy(N_disk=int(N*0.7),N_bulge=N-int(N*0.7),seed=seed)
     if verbose:
-        print(f"[{time.strftime('%H:%M:%S')}] N={N} hosts={hosts}")
+        print(f"[{time.strftime('%H:%M:%S')}] N={N} split={split} linhas/host={partition_counts(N, hosts, split)} hosts={hosts}")
         VERBOSE_MPI=True
-    accel=compute_forces_mpi_manual(pos,masses,G,eps,hosts=hosts)
+    accel=compute_forces_mpi_manual(pos,masses,G,eps,hosts=hosts,split=split)
     t0=time.perf_counter()
     if verbose:
         print(f"[{time.strftime('%H:%M:%S')}] Começou simulação {steps} steps")
@@ -255,7 +269,7 @@ def run_simulation_mpi_manual(N=2000, steps=200, dt=0.005, eps=0.05, G=1.0, seed
         vel_half=vel+accel*(dt*0.5)
         pos=pos+vel_half*dt
         t_step=time.perf_counter()
-        accel=compute_forces_mpi_manual(pos,masses,G,eps,hosts=hosts)
+        accel=compute_forces_mpi_manual(pos,masses,G,eps,hosts=hosts,split=split)
         vel=vel_half+accel*(dt*0.5)
         if verbose:
             import datetime as _dt2
@@ -264,7 +278,7 @@ def run_simulation_mpi_manual(N=2000, steps=200, dt=0.005, eps=0.05, G=1.0, seed
                 print(f"[{time.strftime('%H:%M:%S')}] step {step+1}/{steps} completo")
     elapsed=time.perf_counter()-t0
     if verbose:
-        print(f"MPI-manual N={N} steps={steps} {elapsed:.2f}s {elapsed/steps*1000:.1f} ms/step hosts={len(hosts)}")
+        print(f"MPI-manual N={N} steps={steps} {elapsed:.2f}s {elapsed/steps*1000:.1f} ms/step hosts={len(hosts)} split={split}")
     VERBOSE_MPI=False
     return pos,vel,masses,elapsed
 
@@ -274,6 +288,7 @@ if __name__=="__main__":
     p.add_argument("--N",type=int,default=2000); p.add_argument("--steps",type=int,default=50)
     p.add_argument("--hosts",type=str,default="hosts.json"); p.add_argument("--eps",type=float,default=0.05)
     p.add_argument("--dt",type=float,default=0.005)
+    p.add_argument("--split",choices=SPLITS,default="threads",help="divisão das linhas entre hosts")
     args=p.parse_args()
     hosts=json.loads(pathlib.Path(args.hosts).read_text(encoding="utf-8")) if pathlib.Path(args.hosts).exists() else [{"host":"localhost","threads":28}]
     print(f"Hosts: {hosts}")
@@ -290,8 +305,8 @@ if __name__=="__main__":
     print(f"[{time.strftime('%H:%M:%S')}] N={args.N} tiled {t_ref:.1f} ms (1 host 28t)")
     print(f"[{time.strftime('%H:%M:%S')}] Testando mpi-manual com {len(hosts)} hosts...")
     VERBOSE_MPI=True
-    t0=time.perf_counter(); a_man=compute_forces_mpi_manual(pos,masses,eps=args.eps,hosts=hosts); t_man=(time.perf_counter()-t0)*1000
+    t0=time.perf_counter(); a_man=compute_forces_mpi_manual(pos,masses,eps=args.eps,hosts=hosts,split=args.split); t_man=(time.perf_counter()-t0)*1000
     err=float(np.max(np.abs(a_ref-a_man)))
     print(f"[{time.strftime('%H:%M:%S')}] N={args.N} mpi-manual {t_man:.1f} ms err {err:.2e} {'PASS' if err<1e-9 else 'FAIL'}")
     VERBOSE_MPI=False
-    run_simulation_mpi_manual(N=args.N, steps=args.steps, eps=args.eps, dt=args.dt, hosts=hosts)
+    run_simulation_mpi_manual(N=args.N, steps=args.steps, eps=args.eps, dt=args.dt, hosts=hosts, split=args.split)

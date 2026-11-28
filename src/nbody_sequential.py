@@ -268,7 +268,7 @@ def step_euler(
     eps: float = EPS_DEFAULT,
     tiled: bool = False,
 ) -> tuple[Vec3, Vec3]:
-    """Euler semi-implícito — simples, mas dissipativo."""
+    """Euler semi-implícito (simplético, 1ª ordem): energia limitada, mas erro O(dt) — bem maior que o do leapfrog."""
     accel = compute_forces_tiled(pos, masses, G, eps) if tiled else compute_forces(pos, masses, G, eps)
     vel_new = vel + accel * dt
     pos_new = pos + vel_new * dt

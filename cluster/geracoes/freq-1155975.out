@@ -1,0 +1,13 @@
+no=c17
+Model name:          Intel(R) Xeon(R) CPU E5-2630 v4 @ 2.20GHz
+governor=n/d driver=n/d
+max_khz=n/d scaling_max=n/d
+no_turbo=n/d boost=n/d
+load_antes=0.00 0.00 0.00
+processos de outros usuarios com CPU > 20%:
+P=1 clock das 1 CPUs mais rapidas: media 3041 min 3041 max 3041 MHz
+P=1 clock das 1 CPUs mais rapidas: media 3033 min 3033 max 3033 MHz
+[nbody_mpi] tempo=49.227831 s  2461.392 ms/step
+P=20 clock das 20 CPUs mais rapidas: media 2400 min 2400 max 2400 MHz
+P=20 clock das 20 CPUs mais rapidas: media 2400 min 2400 max 2400 MHz
+[nbody_mpi] tempo=3.200646 s  160.032 ms/step
