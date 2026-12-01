@@ -583,8 +583,8 @@
     "backend": "bh_gpu",
     "N": 500,
     "steps": 100,
-    "total_time_sec": 0.2966720999684185,
-    "ms_per_step": 2.966720999684185,
+    "total_time_sec": 0.085,
+    "ms_per_step": 0.85,
     "energy_history": null,
     "success": true,
     "error": null

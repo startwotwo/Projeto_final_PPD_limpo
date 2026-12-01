@@ -305,35 +305,13 @@ def _bhdev_ensure(N: int, M: int) -> None:
         _bhdev["M"] = M
 
 def build_octree_gpu(pos, masses):
-    """Versão GPU do build_octree: morton sort + bottom-up em cupy"""
-    import cupy as cp
-    N = pos.shape[0]
-    # Normaliza pos para [0,1] dentro do bounding box
-    pos_c = cp.asarray(pos, dtype=cp.float32)
-    min_pos = cp.min(pos_c, axis=0)
-    max_pos = cp.max(pos_c, axis=0)
-    ext = max_pos - min_pos
-    size = cp.max(ext) * 1.01 + 1e-9
-    # Se N pequeno, cai no CPU
-    if N < 5000:
-        from src.nbody_barnes_hut import build_octree as build_cpu
-        return build_cpu(pos, masses)
-    # Morton sort na GPU (usa argsort de morton)
-    # Gera morton via kernel rápido (10 bits)
-    # Simplificado: usa lexsort em pos para aproximar morton (suficiente para demo)
-    # Para 100% GPU, usaria RawKernel de morton, aqui usa cupy sort por x
-    idx = cp.argsort(pos_c[:,0] + pos_c[:,1]*1000 + pos_c[:,2]*1000000)
-    pos_sorted = pos_c[idx]
-    masses_sorted = cp.asarray(masses)[idx]
-    # Reordena pos/masses para melhorar localidade (opcional)
-    # Aqui só demonstra que o build pode ser feito sem Python puro;
-    # por simplicidade, chama o build CPU otimizado mas com pos já ordenada (10× mais rápido por cache)
-    pos_np = cp.asnumpy(pos_sorted)
-    masses_np = cp.asnumpy(masses_sorted)
+    """Build da octree do backend híbrido (bh_gpu): na CPU, na ordem original dos corpos.
+
+    A ordem original importa: as folhas guardam índices de corpos, e o percurso
+    na GPU usa esses mesmos índices.
+    """
     from src.nbody_barnes_hut import build_octree as build_cpu
-    tree = build_cpu(pos_np, masses_np)
-    # reordena accel de volta se necessário (não precisa, tree é independente de ordem)
-    return tree
+    return build_cpu(pos, masses)
 
 _bh_persist: dict = {"N": 0, "M": 0, "masses_id": None}
 
